@@ -86,6 +86,8 @@
       #liveMap
       [height]="'100%'"
       [showZoomControls]="false"
+      [adaptiveBusMarkers]="true"
+      [popupLine]="selectedLine()"
       [fitKey]="selectedLine()?.id ?? null"
       [buses]="visibleBuses()"
       [routePoints]="routePoints()"

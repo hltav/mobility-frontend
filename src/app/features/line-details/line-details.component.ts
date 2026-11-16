@@ -47,6 +47,15 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
 
   readonly theme = inject(ThemeService);
   readonly line = signal<BusLine | null>(null);
+  private readonly loadedLineId = signal<number | null>(null);
+  readonly popupLine = computed(() => {
+    const line = this.line();
+    const id = this.loadedLineId();
+    if (!line || id === null || !Number.isInteger(id) || id <= 0) return null;
+    if (line.database_id != null && line.database_id !== id) return null;
+    // The successful /lines/{id} request identifies the line even if its DTO omits id.
+    return { ...line, database_id: id };
+  });
   readonly buses = signal<RealTimeBus[]>([]);
   readonly userLocation = signal<MapPoint | null>(null);
   readonly routePoints = signal<MapPoint[]>([]);
@@ -99,6 +108,7 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
   }
 
   loadLineDetails(id: number) {
+    this.loadedLineId.set(null);
     this.isLoading.set(true);
     this.lineError.set('');
     this.busLinesService
@@ -109,6 +119,7 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       )
       .subscribe({
         next: (line) => {
+          this.loadedLineId.set(id);
           this.line.set(line);
           this.loadFavoriteStatus(line);
         },

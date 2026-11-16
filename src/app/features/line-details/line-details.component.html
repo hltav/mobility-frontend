@@ -97,6 +97,10 @@
           {{ validBuses().length }} veículos</span
         ><app-map
           [height]="196"
+          [fitKey]="popupLine()?.database_id ?? null"
+          [popupLine]="popupLine()"
+          [compact]="true"
+          [adaptiveBusMarkers]="true"
           [buses]="buses()"
           [routePoints]="routePoints()"
           [userPoint]="userLocation()"
@@ -259,6 +263,9 @@
       @if (mapExpanded()) {
         <app-map
           [height]="'calc(100dvh - 160px)'"
+          [fitKey]="popupLine()?.database_id ?? null"
+          [popupLine]="popupLine()"
+          [adaptiveBusMarkers]="true"
           [buses]="buses()"
           [routePoints]="routePoints()"
           [userPoint]="userLocation()"

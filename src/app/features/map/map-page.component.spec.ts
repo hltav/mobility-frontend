@@ -1,10 +1,12 @@
 import { Component, input } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { BusLinesService } from '../../core/services/bus-lines.service';
 import { RealtimeService } from '../../core/services/real-time.service';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
+import { BusLine } from '../../core/schemas/bus-line.schema';
 import { MapComponent } from '../../shared/components/map/map.component';
 import { TEST_LINES, TEST_STOPS } from '../../../testing/fixtures/transit.fixture';
 import { MapPageComponent } from './map-page.component';
@@ -13,6 +15,9 @@ import { MapPageComponent } from './map-page.component';
 class StubMap {
   height = input<number | string>(400);
   showZoomControls = input(true);
+  adaptiveBusMarkers = input(false);
+  compact = input(false);
+  popupLine = input<BusLine | null>(null);
   fitKey = input<unknown>(null);
   buses = input<unknown[]>([]);
   routePoints = input<unknown[]>([]);
@@ -64,6 +69,13 @@ describe('Live map page', () => {
       'Linha 15',
     );
     expect(lines.getStops).not.toHaveBeenCalled();
+  });
+  it('uses general bus icons that scale with zoom for the live map', () => {
+    const fixture = render();
+    const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
+    expect(map.adaptiveBusMarkers()).toBe(true);
+    expect(map.compact()).toBe(false);
+    expect(map.popupLine()).toBe(fixture.componentInstance.selectedLine());
   });
   it('cancels a previous positions request when selecting a different line', () => {
     const previous = new Subject<RealTimeBus[]>();

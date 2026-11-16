@@ -1,5 +1,6 @@
 import { Component, input } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { BusLinesService } from '../../core/services/bus-lines.service';
@@ -8,11 +9,16 @@ import { RealtimeService } from '../../core/services/real-time.service';
 import { MapComponent } from '../../shared/components/map/map.component';
 import { TEST_LINES, TEST_STOPS } from '../../../testing/fixtures/transit.fixture';
 import { RealTimeBusSchema } from '../../core/schemas/real-timeBus.schema';
+import { BusLine } from '../../core/schemas/bus-line.schema';
 import { LineDetailsComponent } from './line-details.component';
 
 @Component({ selector: 'app-map', standalone: true, template: '' })
 class StubMap {
   height = input<number | string>(400);
+  compact = input(false);
+  adaptiveBusMarkers = input(false);
+  fitKey = input<string | number | null>(null);
+  popupLine = input<BusLine | null>(null);
   buses = input<unknown[]>([]);
   routePoints = input<unknown[]>([]);
   userPoint = input<unknown>(null);
@@ -86,6 +92,44 @@ describe('Line details', () => {
     expect(scroll).toHaveBeenCalled();
     fixture.componentInstance.switchDirection(2);
     expect(fixture.componentInstance.selectedStop()).toBeNull();
+  });
+  it('uses compact markers in the card and general markers in the expanded map', () => {
+    const fixture = render();
+    const compactMap = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
+    expect(compactMap.compact()).toBe(true);
+    expect(compactMap.adaptiveBusMarkers()).toBe(true);
+    expect(compactMap.fitKey()).toBe(TEST_LINES[0].database_id);
+    expect(compactMap.popupLine()).toBe(fixture.componentInstance.popupLine());
+    expect(compactMap.popupLine()?.code).toBe(TEST_LINES[0].code);
+    fixture.componentInstance.mapExpanded.set(true);
+    fixture.detectChanges();
+    const maps = fixture.debugElement.queryAll(By.directive(StubMap));
+    expect(maps).toHaveLength(2);
+    const expandedMap = maps[1].injector.get(StubMap);
+    expect(expandedMap.compact()).toBe(false);
+    expect(expandedMap.adaptiveBusMarkers()).toBe(true);
+    expect(expandedMap.fitKey()).toBe(TEST_LINES[0].database_id);
+    expect(expandedMap.popupLine()).toBe(compactMap.popupLine());
+  });
+  it('uses the successful details request identity when the DTO omits its internal ID', () => {
+    lines.getById.mockReturnValue(of({
+      ...TEST_LINES[0], id: 9999, sptrans_id: 9999, database_id: null,
+    }));
+    const fixture = render();
+    const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
+    expect(lines.getById).toHaveBeenCalledWith(146);
+    expect(map.popupLine()?.database_id).toBe(146);
+    expect(map.fitKey()).toBe(146);
+    expect(map.popupLine()?.sptrans_id).toBe(9999);
+    expect(fixture.componentInstance.line()?.database_id).toBeNull();
+    expect(lines.getById).toHaveBeenCalledOnce();
+  });
+  it('does not associate conflicting internal line identities with the popup', () => {
+    lines.getById.mockReturnValue(of({ ...TEST_LINES[0], database_id: 15 }));
+    const fixture = render();
+    const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
+    expect(map.popupLine()).toBeNull();
+    expect(map.fitKey()).toBeNull();
   });
   it('mantém favoritos isolados no teste e retorna à busca oficial', () => {
     const fixture = render();
