@@ -9,6 +9,7 @@ import {
   computed,
   inject,
   input,
+  output,
   viewChild,
 } from '@angular/core';
 import type {
@@ -22,6 +23,9 @@ import type {
 } from 'leaflet';
 import { RealTimeBus } from '../../../core/schemas/real-timeBus.schema';
 import { BusLine } from '../../../core/schemas/bus-line.schema';
+import { JourneyPattern } from '../../../core/schemas/journey-pattern.schema';
+import { BusPopupProgress } from './bus-popup-presentation';
+import { journeyLineStringToLeaflet } from './journey-pattern-geometry';
 
 export interface MapPoint {
   lat: number;
@@ -44,7 +48,16 @@ export class MapComponent implements OnInit, OnDestroy {
   readonly adaptiveBusMarkers = input(false);
   readonly compact = input(false);
   readonly fitKey = input<string | number | null>(null);
+  readonly busPopupVariant = input<'default' | 'line-details'>('default');
+  readonly busProgress = input<BusPopupProgress | null>(null);
   readonly popupLine = input<BusLine | null>(null);
+  // Opt-in per-vehicle context for maps containing multiple operational lines.
+  readonly popupLines = input<ReadonlyMap<string, BusLine> | null>(null);
+  readonly journeyMode = input(false);
+  readonly journeyPattern = input<JourneyPattern | null>(null);
+  // Undefined keeps selection local to this map; consumers may opt into shared selection.
+  readonly selectedBusPrefix = input<string | null | undefined>(undefined);
+  readonly selectedBusChange = output<string | null>();
   readonly height = input<number | string>(400);
   readonly cssHeight = computed(() =>
     typeof this.height() === 'number' ? `${this.height()}px` : this.height(),
@@ -69,6 +82,9 @@ export class MapComponent implements OnInit, OnDestroy {
   private accuracyCircles = new Map<string, Circle>();
   private userMarker?: Marker;
   private routeLine?: Polyline;
+  private journeyLine?: Polyline;
+  private journeyStops: CircleMarker[] = [];
+  private journeyNeedsFit = false;
   private L: typeof import('leaflet') | null = null;
   private hasAutoFit = false;
   private hasRouteAutoFit = false;
@@ -105,8 +121,15 @@ export class MapComponent implements OnInit, OnDestroy {
       if (this.map && this.L) this.updateFocusedPoint(point);
     });
     effect(() => {
+      this.selectedBusPrefix();
+      if (this.map && this.L) this.applyBusSelection();
+    });
+    effect(() => {
       const buses = this.buses();
       this.popupLine();
+      this.popupLines();
+      this.busPopupVariant();
+      this.busProgress();
       if (this.map && this.L) {
         this.updateBuses(buses);
       }
@@ -114,9 +137,15 @@ export class MapComponent implements OnInit, OnDestroy {
 
     effect(() => {
       const routePoints = this.routePoints();
+      const journeyMode = this.journeyMode();
       if (this.map && this.L) {
-        this.updateRoute(routePoints);
+        this.updateRoute(journeyMode ? [] : routePoints);
       }
+    });
+    effect(() => {
+      const pattern = this.journeyPattern();
+      const active = this.journeyMode();
+      if (this.map && this.L) this.updateJourneyPattern(active ? pattern : null);
     });
 
     effect(() => {
@@ -139,7 +168,7 @@ export class MapComponent implements OnInit, OnDestroy {
   ngOnDestroy() {
     this.destroyed = true;
     this.resizeObserver?.disconnect();
-    this.clearBusSelection();
+    this.clearBusSelection(true, false);
     for (const marker of this.markers.values()) marker.off('popupopen popupclose');
     this.map?.off('zoomend', this.updateBusMarkerSize);
     this.map?.off('moveend', this.updateSelectedPopup);
@@ -175,6 +204,7 @@ export class MapComponent implements OnInit, OnDestroy {
     this.map.on('dragstart zoomstart', () => {
       if (!this.isAutoMoving) {
         this.userMovedMap = true;
+        this.journeyNeedsFit = false;
       }
     });
     this.map.on('zoomend', this.updateBusMarkerSize);
@@ -189,12 +219,14 @@ export class MapComponent implements OnInit, OnDestroy {
       this.resizeObserver = new ResizeObserver(() => {
         this.map?.invalidateSize();
         this.fitInitialView();
+        this.fitJourneyView();
         this.updateSelectedPopup();
       });
       this.resizeObserver.observe(this.mapContainer()!.nativeElement);
     }
     setTimeout(() => this.map?.invalidateSize(), 0);
-    this.updateRoute(this.routePoints());
+    this.updateRoute(this.journeyMode() ? [] : this.routePoints());
+    this.updateJourneyPattern(this.journeyMode() ? this.journeyPattern() : null);
     this.updateUserMarker(this.userPoint());
     this.updateBuses(this.buses());
     this.updateFocusedPoint(this.focusedPoint());
@@ -262,16 +294,35 @@ export class MapComponent implements OnInit, OnDestroy {
 
     this.map.invalidateSize();
     this.fitInitialView();
+    this.applyBusSelection();
   }
 
-  private selectBus(key: string) {
+  private applyBusSelection() {
+    const prefix = this.selectedBusPrefix();
+    if (prefix === undefined) return;
+    if (prefix === null) {
+      this.clearBusSelection(true, false);
+      return;
+    }
+    if (prefix === this.selectedBusKey || !this.markers.has(prefix)) return;
+    this.selectBus(prefix, false);
+    const marker = this.markers.get(prefix);
+    marker?.openPopup();
+    if (marker) this.constrainPopup(marker);
+    const bus = this.buses().find((item) => this.busKey(item) === prefix);
+    // Reveal only a new explicit selection; GPS refreshes must preserve the viewport.
+    if (bus) this.map?.panInside([bus.lat, bus.lng], { padding: [32, 32] });
+  }
+
+  private selectBus(key: string, notify = true) {
     if (this.destroyed || this.selectedBusKey === key || !this.markers.has(key)) return;
-    this.clearBusSelection();
+    this.clearBusSelection(true, false);
     this.selectedBusKey = key;
     const marker = this.markers.get(key);
     marker?.setIcon(this.createBusIcon(true));
     marker?.setZIndexOffset(1000);
     if (marker) this.constrainPopup(marker);
+    if (notify) this.selectedBusChange.emit(key);
   }
 
   private createBusPopup(bus: RealTimeBus) {
@@ -284,10 +335,17 @@ export class MapComponent implements OnInit, OnDestroy {
       background: 'var(--bg-card)',
       overflowWrap: 'anywhere',
     });
-    const line = this.popupLine();
+    const vehicleLine = this.popupLines()?.get(this.busKey(bus));
+    const line = vehicleLine ?? this.popupLine();
     const lineId = line?.database_id;
     const associated =
-      line && lineId != null && Number.isInteger(lineId) && lineId > 0 && lineId === this.fitKey();
+      line &&
+      lineId != null &&
+      Number.isInteger(lineId) &&
+      lineId > 0 &&
+      (vehicleLine != null || lineId === this.fitKey());
+    if (associated && this.busPopupVariant() === 'line-details')
+      return this.createDetailsBusPopup(bus, line);
     if (associated) {
       const heading = this.document.createElement('h3');
       heading.textContent = `Linha ${line.code} • ${compact ? '' : line.name}`;
@@ -300,8 +358,12 @@ export class MapComponent implements OnInit, OnDestroy {
         name.textContent = line.name;
         name.title = line.name;
         Object.assign(name.style, {
-          minWidth: '0', flex: '1', overflow: 'hidden', textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap', fontWeight: '400',
+          minWidth: '0',
+          flex: '1',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
+          fontWeight: '400',
         });
         Object.assign(heading.style, { display: 'flex', whiteSpace: 'nowrap', gap: '3px' });
         heading.append(name);
@@ -317,10 +379,13 @@ export class MapComponent implements OnInit, OnDestroy {
     popup.append(title, description);
     if (associated) {
       const direction = this.document.createElement('p');
-      direction.textContent = compact ? 'Sentido não informado.' : 'Sentido do veículo não informado.';
+      direction.textContent = compact
+        ? 'Sentido não informado.'
+        : 'Sentido do veículo não informado.';
       Object.assign(direction.style, {
         margin: compact ? '2px 0' : '4px 0',
-        color: 'var(--text-muted)', fontSize: compact ? '10px' : '12px',
+        color: 'var(--text-muted)',
+        fontSize: compact ? '10px' : '12px',
       });
       popup.append(direction);
     }
@@ -332,7 +397,11 @@ export class MapComponent implements OnInit, OnDestroy {
         const fullObservation = `Última observação: ${observed.toLocaleString('pt-BR')}`;
         time.textContent = compact
           ? `Obs.: ${observed.toLocaleString('pt-BR', {
-              day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
+              day: '2-digit',
+              month: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
             })}`
           : fullObservation;
         time.setAttribute('aria-label', fullObservation);
@@ -358,6 +427,47 @@ export class MapComponent implements OnInit, OnDestroy {
     return popup;
   }
 
+  private createDetailsBusPopup(bus: RealTimeBus, line: BusLine) {
+    const popup = this.document.createElement('section');
+    popup.className = 'bus-popup-details';
+    popup.setAttribute('aria-label', `Linha ${line.code}`);
+    Object.assign(popup.style, {
+      color: 'var(--text-main)',
+      font: '11px/1.35 sans-serif',
+      overflowWrap: 'anywhere',
+      minWidth: '0',
+    });
+    const add = (tag: 'h3' | 'p', text: string) => {
+      const element = this.document.createElement(tag);
+      element.textContent = text;
+      Object.assign(element.style, { margin: '2px 0', fontSize: tag === 'h3' ? '13px' : '11px' });
+      popup.append(element);
+      return element;
+    };
+    add('h3', line.code).style.paddingRight = '16px';
+    const name = add('p', line.name);
+    Object.assign(name.style, { color: 'var(--text-muted)', fontSize: '10px' });
+    if (bus.speed_kmh != null || bus.status === 'stopped')
+      add('p', bus.speed_kmh != null ? (bus.speed_kmh > 0 ? 'Em movimento' : 'Parado') : 'Parado');
+    const view = this.busProgress();
+    const pattern = this.journeyPattern();
+    const associated =
+      view &&
+      view.vehiclePrefix === bus.prefix &&
+      view.lineId === line.database_id &&
+      view.feedVersionId === pattern?.feed_version_id &&
+      view.patternId === pattern?.pattern_id;
+    if (associated && view.direction) add('p', view.direction);
+    add('p', associated ? view.label : 'Próxima parada não identificada');
+    if (associated && view.distance) add('p', view.distance);
+    const style = this.document.createElement('style');
+    // Leaflet creates these nodes outside Angular's template styling scope.
+    style.textContent =
+      '.leaflet-popup-content.line-details-popup-content{scrollbar-width:none;-ms-overflow-style:none}.leaflet-popup-content.line-details-popup-content::-webkit-scrollbar{display:none}';
+    popup.append(style);
+    return popup;
+  }
+
   private constrainPopup(marker: Marker) {
     const popup = marker.getPopup();
     const element = popup?.getElement();
@@ -380,14 +490,18 @@ export class MapComponent implements OnInit, OnDestroy {
     if (!container.clientWidth || !container.clientHeight) return;
     const compact = this.compact();
     popup.options.maxWidth = Math.max(
-      80, Math.min(compact ? 190 : 260, container.clientWidth - (compact ? 48 : 72)),
+      80,
+      Math.min(compact ? 190 : 260, container.clientWidth - (compact ? 48 : 72)),
     );
     popup.options.minWidth = Math.min(120, popup.options.maxWidth);
     popup.options.maxHeight = compact
       ? Math.max(44, Math.min(96, Math.floor(container.clientHeight * 0.45)))
       : Math.max(44, container.clientHeight - 72);
     if (content) {
-      content.style.margin = compact ? '6px 10px' : '13px 24px';
+      const details = this.busPopupVariant() === 'line-details';
+      content.classList.toggle('line-details-popup-content', details);
+      content.style.margin = details ? '5px 9px' : compact ? '6px 10px' : '13px 24px';
+      content.style.scrollbarWidth = details ? 'none' : '';
       content.style.overflowY = 'auto';
       content.tabIndex = 0;
     }
@@ -402,7 +516,7 @@ export class MapComponent implements OnInit, OnDestroy {
     if (tipContainer) tipContainer.style.visibility = dx || dy ? 'hidden' : '';
   }
 
-  private clearBusSelection(closePopup = true) {
+  private clearBusSelection(closePopup = true, notify = true) {
     const key = this.selectedBusKey;
     this.selectedBusKey = null;
     if (key === null) return;
@@ -410,6 +524,7 @@ export class MapComponent implements OnInit, OnDestroy {
     marker?.setIcon(this.createBusIcon());
     marker?.setZIndexOffset(0);
     if (closePopup) marker?.closePopup();
+    if (notify && !this.destroyed) this.selectedBusChange.emit(null);
   }
 
   private updateRoute(routePoints: MapPoint[]) {
@@ -417,6 +532,7 @@ export class MapComponent implements OnInit, OnDestroy {
 
     this.routeLine?.remove();
     this.routeLine = undefined;
+    if (this.journeyMode()) return;
 
     const validRoutePoints = routePoints.filter((point) => this.hasValidPoint(point));
 
@@ -442,6 +558,53 @@ export class MapComponent implements OnInit, OnDestroy {
       this.hasRouteAutoFit = true;
     }
     this.fitInitialView();
+  }
+
+  private updateJourneyPattern(pattern: JourneyPattern | null) {
+    if (!this.map || !this.L) return;
+    this.journeyLine?.remove();
+    this.journeyLine = undefined;
+    this.journeyStops.forEach((stop) => stop.remove());
+    this.journeyStops = [];
+    this.journeyNeedsFit = false;
+    if (!pattern) return;
+    if (pattern.geometry_status === 'valid' && pattern.geometry) {
+      this.journeyLine = this.L.polyline(journeyLineStringToLeaflet(pattern.geometry), {
+        color: '#1447e6',
+        weight: this.compact() ? 3 : 6,
+        opacity: 0.85,
+      }).addTo(this.map);
+      this.journeyLine.bringToBack();
+    }
+    this.journeyStops = pattern.stops.map((stop) => {
+      const label = this.document.createElement('span');
+      label.textContent = `${stop.pattern_sequence} — ${stop.name}`;
+      return this.L!.circleMarker([stop.lat, stop.lng], {
+        radius: 4,
+        weight: 2,
+        color: '#1447e6',
+        fillColor: '#fff',
+        fillOpacity: 1,
+      })
+        .addTo(this.map!)
+        .bindTooltip(label);
+    });
+    this.journeyNeedsFit = true;
+    this.fitJourneyView();
+  }
+
+  private fitJourneyView() {
+    if (!this.map || !this.journeyNeedsFit || !this.journeyLine) return;
+    const container: HTMLElement | undefined = this.mapContainer()?.nativeElement;
+    if (!container?.clientWidth || !container.clientHeight) return;
+    this.journeyNeedsFit = false;
+    this.isAutoMoving = true;
+    this.map.fitBounds(this.journeyLine.getBounds(), {
+      padding: [12, 12],
+      maxZoom: 16,
+      animate: false,
+    });
+    this.isAutoMoving = false;
   }
 
   private updateUserMarker(userPoint: MapPoint | null) {
@@ -494,6 +657,7 @@ export class MapComponent implements OnInit, OnDestroy {
   }
 
   private fitInitialView() {
+    if (this.journeyMode()) return;
     if (!this.L || !this.map || this.hasAutoFit || this.userMovedMap) return;
 
     const container = this.mapContainer()?.nativeElement;

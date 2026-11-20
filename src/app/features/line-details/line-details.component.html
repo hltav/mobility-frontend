@@ -4,8 +4,11 @@
       <button class="details-icon" type="button" aria-label="Voltar para busca" (click)="goBack()">
         <span aria-hidden="true">←</span>
       </button>
+      <p class="line-updated" role="status" [attr.title]="headerUpdateLabel()">
+        <app-icon name="locate" /><span>{{ headerUpdateLabel() }}</span>
+      </p>
       <div class="details-tools">
-        <app-theme-switcher /><button
+        <button
           type="button"
           class="details-icon"
           [disabled]="!line() || !favoritesReady() || favoriteBusy()"
@@ -30,6 +33,11 @@
       <aside id="line-info" class="details-note" role="status">
         As posições podem ter atraso. A hora da consulta indica quando os dados foram recebidos; não
         representa uma previsão de chegada.
+        @if (line(); as currentLine) {
+          @if (currentLine.origin && currentLine.destination) {
+            <p>Extremos da linha: {{ currentLine.origin }} → {{ currentLine.destination }}</p>
+          }
+        }
       </aside>
     }
     @if (isLoading()) {
@@ -46,50 +54,54 @@
           ><span>LINHA</span>
         </div>
         <div class="line-identity">
-          <h1 id="line-title">{{ currentLine.name }}</h1>
-          <p><app-icon name="route" />{{ currentLine.origin }} → {{ currentLine.destination }}</p>
+          <h1 id="line-title" [attr.title]="currentLine.name">{{ currentLine.name }}</h1>
           <div class="line-badges">
-            <span class="active-badge">{{ buses().length }} ônibus localizados</span>
+            <span class="active-badge">{{ validBuses().length }} ônibus localizados</span>
+            <span
+              class="line-interval"
+              aria-label="Intervalo operacional não informado"
+              title="Intervalo operacional não informado"
+              >Intervalo —</span
+            >
           </div>
         </div>
       </div>
-      <dl class="line-metadata">
-        <div>
-          <dt>Última consulta</dt>
-          <dd>{{ lastQueryLabel() }}</dd>
-        </div>
-        <div>
-          <dt>Sentido</dt>
-          <dd>Ida / Volta</dd>
-        </div>
-        <div>
-          <dt>Origem</dt>
-          <dd>SPTrans</dd>
-        </div>
-      </dl>
     }
   </div>
   @if (!isLoading() && !lineError() && line(); as currentLine) {
-    <div class="direction-selector" role="group" aria-label="Sentido da linha">
-      <button
-        type="button"
-        [class.is-selected]="currentDirection() === 1"
-        [attr.aria-pressed]="currentDirection() === 1"
-        [disabled]="isLoadingStops() || !stopsOutbound().length"
-        (click)="switchDirection(1)"
-      >
-        Ida - {{ currentLine.destination }}</button
-      ><button
-        type="button"
-        [class.is-selected]="currentDirection() === 2"
-        [attr.aria-pressed]="currentDirection() === 2"
-        [disabled]="isLoadingStops() || !stopsInbound().length"
-        (click)="switchDirection(2)"
-      >
-        Volta - {{ currentLine.origin }}
-      </button>
-    </div>
-
+    @if (journeys.message()) {
+      <p class="details-note" role="status">{{ journeys.message() }}</p>
+      @if (journeys.state() === 'error' && popupLine(); as loadedLine) {
+        <button type="button" (click)="journeys.load(loadedLine.database_id)">
+          Tentar novamente
+        </button>
+      }
+    }
+    @if (journeys.patterns().length) {
+      <div class="journey-picker" role="group" aria-label="Percursos disponíveis">
+        @for (pattern of journeys.patterns(); track journeys.key(pattern)) {
+          <button
+            type="button"
+            class="journey-option"
+            [value]="journeys.key(pattern)"
+            [class.is-selected]="journeys.value() === journeys.key(pattern)"
+            [attr.aria-pressed]="journeys.value() === journeys.key(pattern)"
+            [attr.aria-label]="journeys.label(pattern)"
+            [attr.title]="journeys.label(pattern)"
+            (click)="journeys.select(journeys.key(pattern))"
+          >
+            <span>{{ pattern.headsign?.trim() || journeys.label(pattern) }}</span>
+          </button>
+        }
+      </div>
+    }
+    @if (previewPattern(); as selectedJourney) {
+      @if (!selectedJourney.geometry) {
+        <p class="details-note" role="status">
+          O desenho deste percurso ainda não está disponível.
+        </p>
+      }
+    }
     <section #mapCard class="line-map-card" aria-label="Mapa da linha">
       <div class="line-map-canvas">
         <span class="map-live-badge"
@@ -99,12 +111,18 @@
           [height]="196"
           [fitKey]="popupLine()?.database_id ?? null"
           [popupLine]="popupLine()"
+          busPopupVariant="line-details"
+          [busProgress]="popupProgress()"
           [compact]="true"
+          [journeyMode]="gtfsPreviewActive()"
+          [journeyPattern]="previewPattern()"
           [adaptiveBusMarkers]="true"
           [buses]="buses()"
-          [routePoints]="routePoints()"
+          [selectedBusPrefix]="selectedBusPrefix()"
+          (selectedBusChange)="selectBus($event)"
+          [routePoints]="gtfsPreviewActive() ? [] : routePoints()"
           [userPoint]="userLocation()"
-          [focusedPoint]="selectedStop()"
+          [focusedPoint]="gtfsPreviewActive() ? null : selectedStop()"
           [centerLat]="currentLine.origin_lat ?? -23.5505"
           [centerLng]="currentLine.origin_lng ?? -46.6333"
         />
@@ -120,7 +138,9 @@
     </section>
 
     <section class="vehicles-section" aria-labelledby="vehicles-title">
-      <h2 id="vehicles-title"><app-icon name="bus-side" />Veículos em circulação</h2>
+      <h2 id="vehicles-title">
+        <app-icon name="bus-side" />Veículos em circulação ({{ validBuses().length }})
+      </h2>
       @if (isLoadingBuses()) {
         <p class="details-state" role="status">Consultando veículos…</p>
       } @else if (busesError()) {
@@ -134,114 +154,74 @@
       @if (!isLoadingBuses() && !buses().length && !busesError()) {
         <p class="details-state">Nenhum veículo localizado no momento.</p>
       }
-      <div class="vehicle-list">
-        @for (bus of buses(); track bus.prefix) {
-          <article class="vehicle-card">
-            <span class="vehicle-symbol"><app-icon name="bus-side" /></span>
-            <div>
-              <h3>{{ bus.prefix }}{{ bus.plate ? ' • ' + bus.plate : '' }}</h3>
-              <p>
-                @if (bus.speed_kmh != null) {
-                  {{ bus.speed_kmh }} km/h •
-                } @else {
-                  {{ bus.status === 'moving' ? 'Em movimento' : 'Parado' }} •
-                }
-                {{ bus.observed_at ? relativeTime(bus.observed_at) : 'Horário não informado' }}
-              </p>
-            </div>
+      <div
+        class="vehicle-list"
+        role="group"
+        aria-labelledby="vehicles-title"
+        tabindex="0"
+        title="Role horizontalmente para ver os veículos"
+      >
+        @for (bus of validBuses(); track bus.prefix) {
+          <button
+            type="button"
+            class="vehicle-card"
+            [class.is-selected]="selectedBusPrefix() === bus.prefix"
+            [attr.aria-pressed]="selectedBusPrefix() === bus.prefix"
+            [attr.aria-label]="'Ônibus ' + bus.prefix + ', ' + vehicleState(bus)"
+            [attr.aria-controls]="selectedBus() ? 'bus-journey-context' : null"
+            (click)="toggleBus(bus.prefix)"
+          >
+            <span class="vehicle-top">
+              <span class="vehicle-prefix">{{ bus.prefix }}</span>
+              <span class="vehicle-selection-icon" aria-hidden="true">{{
+                selectedBusPrefix() === bus.prefix ? '✓' : '•'
+              }}</span>
+            </span>
             <span
-              class="vehicle-status"
-              [class.is-stopped]="bus.status === 'stopped'"
-              [attr.aria-label]="bus.status === 'moving' ? 'Em movimento' : 'Parado'"
-            ></span>
-          </article>
+              class="vehicle-eta"
+              aria-label="Previsão de chegada indisponível"
+              title="Previsão de chegada indisponível"
+              >— min</span
+            >
+            <span class="vehicle-state">{{ vehicleState(bus) }}</span>
+          </button>
         }
       </div>
     </section>
 
-    <section class="stops-section" aria-labelledby="stops-title">
-      <div class="stops-heading">
-        <h2 id="stops-title">
-          Paradas atendidas • Sentido {{ currentDirection() === 1 ? 'Ida' : 'Volta' }}
-        </h2>
-        <span>{{ currentStops().length }} paradas</span>
-      </div>
-      @if (isLoadingStops()) {
-        <p class="details-state" role="status">Buscando paradas…</p>
-      } @else if (!currentStops().length) {
-        <p class="details-note" role="status">
-          {{
-            stopsError()
-              ? 'Não foi possível carregar as paradas.'
-              : 'Nenhuma parada disponível para este sentido.'
-          }}
-          @if (stopsError()) {
-            <button
-              type="button"
-              (click)="loadRouteStops(currentLine.database_id ?? currentLine.id)"
-            >
-              Tentar novamente
-            </button>
-          }
-        </p>
-      } @else {
-        <ol class="stops-timeline">
-          @for (stop of currentStops(); track $index; let first = $first; let last = $last) {
-            <li
-              [class.is-first]="first"
-              [class.is-last]="last"
-              [class.is-selected]="selectedStop() === stop"
-            >
-              <span class="stop-rail" aria-hidden="true"><i></i></span>
-              <div class="stop-content">
-                <h3>
-                  {{ stop.name }}
-                  @if (first || last) {
-                    <span class="stop-terminal" [class.is-start]="first">{{
-                      first ? 'INÍCIO' : 'FIM'
-                    }}</span>
-                  }
-                </h3>
-                <div class="stop-meta">
-                  <span>{{ stop.code || 'Parada ' + stop.order }}</span>
-                  @if (stop.line_codes?.length) {
-                    <span class="stop-lines">
-                      @for (code of stop.line_codes; track code) {
-                        <small>{{ code }}</small>
-                      }
-                    </span>
-                  }
-                </div>
-              </div>
-              <time class="stop-time">{{ stop.scheduled_time || '—' }}</time
-              ><button
-                type="button"
-                class="stop-action"
-                [attr.aria-label]="'Localizar ' + stop.name + ' no mapa da linha'"
-                [attr.aria-pressed]="selectedStop() === stop"
-                (click)="focusStop(stop)"
-              >
-                <app-icon name="pin" /></button
-              ><a
-                class="stop-action"
-                [href]="stopMapUrl(stop)"
-                target="_blank"
-                rel="noopener noreferrer"
-                [attr.aria-label]="'Abrir ' + stop.name + ' no OpenStreetMap'"
-                ><app-icon name="external"
-              /></a>
-            </li>
-          }
-        </ol>
-      }
-      <aside class="details-note stops-note">
-        <app-icon name="info" />
-        <p>
-          Horários são exibidos quando fornecidos. As posições dos veículos não garantem o horário
-          de chegada à parada.
-        </p>
-      </aside>
-    </section>
+    @if (selectedBus(); as bus) {
+      <section class="stops-section gtfs-stops-section" aria-labelledby="gtfs-stops-title">
+        <app-vehicle-telemetry
+          id="bus-journey-context"
+          [bus]="bus"
+          [movement]="vehicleState(bus)"
+          [progress]="progressPresentation()"
+          [observation]="bus.observed_at ? relativeTime(bus.observed_at) : null"
+          [distance]="telemetryDistance()"
+          [error]="stopProgress.error()"
+          [loading]="stopProgress.loading()"
+          (cleared)="selectBus(null)"
+        />
+        @if (previewPattern(); as pattern) {
+          <app-journey-stops
+            [pattern]="pattern"
+            [fix]="stopGpsFix()"
+            [vehicleMode]="true"
+            [vehicleProgress]="selectedProgress()"
+            [observationTime]="lastUpdated()?.getTime() ?? 0"
+          />
+        } @else {
+          <h2 id="gtfs-stops-title">Paradas do percurso</h2>
+          <p class="details-state">
+            {{
+              journeys.state() === 'loading'
+                ? 'Carregando paradas…'
+                : 'Paradas deste percurso indisponíveis no momento.'
+            }}
+          </p>
+        }
+      </section>
+    }
 
     <dialog
       #fullMap
@@ -263,13 +243,19 @@
       @if (mapExpanded()) {
         <app-map
           [height]="'calc(100dvh - 160px)'"
+          [journeyMode]="gtfsPreviewActive()"
+          [journeyPattern]="previewPattern()"
           [fitKey]="popupLine()?.database_id ?? null"
           [popupLine]="popupLine()"
+          busPopupVariant="line-details"
+          [busProgress]="popupProgress()"
           [adaptiveBusMarkers]="true"
           [buses]="buses()"
-          [routePoints]="routePoints()"
+          [selectedBusPrefix]="selectedBusPrefix()"
+          (selectedBusChange)="selectBus($event)"
+          [routePoints]="gtfsPreviewActive() ? [] : routePoints()"
           [userPoint]="userLocation()"
-          [focusedPoint]="selectedStop()"
+          [focusedPoint]="gtfsPreviewActive() ? null : selectedStop()"
           [centerLat]="currentLine.origin_lat ?? -23.5505"
           [centerLng]="currentLine.origin_lng ?? -46.6333"
         />

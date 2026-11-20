@@ -33,3 +33,35 @@ export function operationalJourneyFixture() {
     })),
   } };
 }
+
+// Reference COUNTS only: synthetic shapes/stops, not the real 8000-1 dataset.
+export function referenceJourneyFixture() {
+  const raw = previewJourneyFixture();
+  const base = raw.data.patterns[0];
+  raw.data.patterns = [[19, 170], [17, 197]].map(([stopCount, pointCount], index) => {
+    const stops = Array.from({ length: stopCount }, (_, sequence) => ({
+      ...base.stops[sequence % base.stops.length], pattern_sequence: sequence * 2,
+    }));
+    return {
+      ...base, pattern_id: 901 + index, variant_id: 901 + index,
+      gtfs_direction_id: index, shape_id: 910 + index,
+      origin: stops[0], destination: stops[stops.length - 1], stops,
+      geometry: { type: 'LineString', coordinates: Array.from({ length: pointCount }, (_, vertex) => [
+        -46.63 + vertex * 0.00001, -23.55 + Math.sin(vertex / 10) * 0.001,
+      ]) },
+    };
+  });
+  return raw;
+}
+
+// Validated reference IDENTITIES/COUNTS; coordinates remain synthetic unit-test data.
+export function localRoute971Fixture() {
+  const raw = referenceJourneyFixture();
+  raw.data.feed_version_id = 1;
+  raw.data.route_id = 971;
+  raw.data.patterns = raw.data.patterns.map((pattern, index) => ({
+    ...pattern, feed_version_id: 1, route_id: 971,
+    pattern_id: 1655 + index, variant_id: 1655 + index, shape_id: 70234 + index,
+  }));
+  return raw;
+}

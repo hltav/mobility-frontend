@@ -3,6 +3,8 @@ import type { DivIconOptions, LatLngExpression, PolylineOptions, PopupOptions } 
 import { TEST_LINES, TEST_STOPS } from '../../../../testing/fixtures/transit.fixture';
 import { RealTimeBusSchema } from '../../../core/schemas/real-timeBus.schema';
 import { MapComponent } from './map.component';
+import { PreviewJourneyPatternsResponseSchema } from '../../../core/schemas/journey-pattern.schema';
+import { referenceJourneyFixture } from '../../../../testing/fixtures/journey-pattern.fixture';
 
 const testBuses = TEST_LINES[0].buses.map((bus) => RealTimeBusSchema.parse(bus));
 
@@ -17,18 +19,24 @@ const leaflet = vi.hoisted(() => {
     off: vi.fn((event: string) => listeners.delete(event)),
     invalidateSize: vi.fn(),
     fitBounds: vi.fn(),
+    panInside: vi.fn(),
     remove: vi.fn(),
   };
-  const marker = vi.fn(() => {
+  const marker = vi.fn((position: LatLngExpression) => {
+    let currentPosition = position;
     const events = new Map<string, () => void>();
     return {
       addTo: vi.fn().mockReturnThis(),
       bindPopup: vi.fn<(content: HTMLElement, options: PopupOptions) => void>().mockReturnThis(),
       setPopupContent: vi.fn<(content: HTMLElement) => void>(),
-      setLatLng: vi.fn<(position: LatLngExpression) => void>(),
+      getLatLng: vi.fn(() => currentPosition),
+      setLatLng: vi.fn((nextPosition: LatLngExpression) => {
+        currentPosition = nextPosition;
+      }),
       setIcon: vi.fn<(icon: { options: DivIconOptions }) => void>(),
       setZIndexOffset: vi.fn(),
       closePopup: vi.fn(() => events.get('popupclose')?.()),
+      openPopup: vi.fn(() => events.get('popupopen')?.()),
       on: vi.fn(function (this: unknown, event: string, callback: () => void) {
         events.set(event, callback);
         return this;
@@ -53,6 +61,22 @@ const leaflet = vi.hoisted(() => {
     addTo: vi.fn().mockReturnThis(),
     bringToBack: vi.fn(),
     remove: vi.fn(),
+    getBounds: vi.fn(() => [
+      [-23.56, -46.65],
+      [-23.54, -46.63],
+    ]),
+  }));
+  // Only the bounds API used by initial framing; unsupported methods still fail loudly.
+  const featureGroup = vi.fn(
+    (layers: Array<ReturnType<typeof marker> | ReturnType<typeof polyline>>) => ({
+      layers,
+      getBounds: vi.fn(() => ({ pad: vi.fn().mockReturnThis() })),
+    }),
+  );
+  const circleMarker = vi.fn(() => ({
+    addTo: vi.fn().mockReturnThis(),
+    bindTooltip: vi.fn().mockReturnThis(),
+    remove: vi.fn(),
   }));
   return {
     map,
@@ -60,6 +84,8 @@ const leaflet = vi.hoisted(() => {
     circle,
     divIcon,
     polyline,
+    circleMarker,
+    featureGroup,
     listeners,
     setZoom(value: number) {
       zoom = value;
@@ -77,6 +103,8 @@ vi.mock('leaflet', () => ({
   circle: leaflet.circle,
   divIcon: leaflet.divIcon,
   polyline: leaflet.polyline,
+  circleMarker: leaflet.circleMarker,
+  featureGroup: leaflet.featureGroup,
 }));
 
 describe('MapComponent bus markers', () => {
@@ -87,10 +115,11 @@ describe('MapComponent bus markers', () => {
     TestBed.configureTestingModule({ imports: [MapComponent] });
   });
 
-  async function render(adaptive = true, compact = false) {
+  async function render(adaptive = true, compact = false, journeyMode = false) {
     const fixture = TestBed.createComponent(MapComponent);
     fixture.componentRef.setInput('adaptiveBusMarkers', adaptive);
     fixture.componentRef.setInput('compact', compact);
+    fixture.componentRef.setInput('journeyMode', journeyMode);
     fixture.componentRef.setInput('buses', [testBuses[0]]);
     fixture.detectChanges();
     await vi.dynamicImportSettled();
@@ -284,32 +313,35 @@ describe('MapComponent bus markers', () => {
     );
   });
 
-  it.each([false, true])('preserves selection and observation during updates in compact=%s without moving the map', async (compact) => {
-    const fixture = await render(true, compact);
-    const marker = leaflet.marker.mock.results[0].value;
-    marker.fire('popupopen');
-    const selectedShadow = iconContent(
-      marker.setIcon.mock.lastCall?.[0].options,
-    ).querySelector('svg')?.parentElement?.style.boxShadow;
-    leaflet.map.setView.mockClear();
-    leaflet.map.fitBounds.mockClear();
-    const next = { ...testBuses[1], prefix: testBuses[0].prefix };
-    fixture.componentRef.setInput('buses', [next]);
-    fixture.detectChanges();
-    expect(leaflet.marker).toHaveBeenCalledOnce();
-    expect(marker.setLatLng).toHaveBeenLastCalledWith([next.lat, next.lng]);
-    const popup = popupElement(marker.setPopupContent.mock.lastCall?.[0]);
-    expect(popup?.querySelector('strong')?.textContent).toBe(`Prefixo: ${next.prefix}`);
-    expect(popup?.textContent).toContain(next.status === 'moving' ? 'Em movimento' : 'Parado');
-    expect(popup?.querySelector('time')?.dateTime).toBe(next.observed_at);
-    expect(leaflet.map.setView).not.toHaveBeenCalled();
-    expect(leaflet.map.fitBounds).not.toHaveBeenCalled();
-    leaflet.setZoom(14);
-    expect(
-      iconContent(marker.setIcon.mock.lastCall?.[0].options).querySelector('svg')?.parentElement
-        ?.style.boxShadow,
-    ).toBe(selectedShadow);
-  });
+  it.each([false, true])(
+    'preserves selection and observation during updates in compact=%s without moving the map',
+    async (compact) => {
+      const fixture = await render(true, compact);
+      const marker = leaflet.marker.mock.results[0].value;
+      marker.fire('popupopen');
+      const selectedShadow = iconContent(marker.setIcon.mock.lastCall?.[0].options).querySelector(
+        'svg',
+      )?.parentElement?.style.boxShadow;
+      leaflet.map.setView.mockClear();
+      leaflet.map.fitBounds.mockClear();
+      const next = { ...testBuses[1], prefix: testBuses[0].prefix };
+      fixture.componentRef.setInput('buses', [next]);
+      fixture.detectChanges();
+      expect(leaflet.marker).toHaveBeenCalledOnce();
+      expect(marker.setLatLng).toHaveBeenLastCalledWith([next.lat, next.lng]);
+      const popup = popupElement(marker.setPopupContent.mock.lastCall?.[0]);
+      expect(popup?.querySelector('strong')?.textContent).toBe(`Prefixo: ${next.prefix}`);
+      expect(popup?.textContent).toContain(next.status === 'moving' ? 'Em movimento' : 'Parado');
+      expect(popup?.querySelector('time')?.dateTime).toBe(next.observed_at);
+      expect(leaflet.map.setView).not.toHaveBeenCalled();
+      expect(leaflet.map.fitBounds).not.toHaveBeenCalled();
+      leaflet.setZoom(14);
+      expect(
+        iconContent(marker.setIcon.mock.lastCall?.[0].options).querySelector('svg')?.parentElement
+          ?.style.boxShadow,
+      ).toBe(selectedShadow);
+    },
+  );
 
   it.each([false, true])('omits unavailable observation time in compact=%s', async (compact) => {
     const fixture = await render(true, compact);
@@ -318,7 +350,9 @@ describe('MapComponent bus markers', () => {
     fixture.componentRef.setInput('buses', [bus]);
     fixture.detectChanges();
     const marker = leaflet.marker.mock.results[0].value;
-    expect(popupElement(marker.setPopupContent.mock.lastCall?.[0]).querySelector('time')).toBeNull();
+    expect(
+      popupElement(marker.setPopupContent.mock.lastCall?.[0]).querySelector('time'),
+    ).toBeNull();
   });
 
   it('clears selection when a bus disappears or its line context changes', async () => {
@@ -399,6 +433,20 @@ describe('MapComponent bus markers', () => {
     expect(leaflet.marker).toHaveBeenCalledOnce();
   });
 
+  it('uses explicit per-vehicle context for mixed-line maps without assigning a GTFS direction', async () => {
+    const fixture = await render();
+    fixture.componentRef.setInput('popupLines', new Map([[testBuses[0].prefix, TEST_LINES[1]]]));
+    fixture.detectChanges();
+    const marker = leaflet.marker.mock.results[0].value;
+    const popup = popupElement(marker.setPopupContent.mock.lastCall?.[0]);
+    expect(popup?.querySelector('h3')?.textContent).toContain(TEST_LINES[1].code);
+    expect(popup?.querySelector('a')?.getAttribute('href')).toBe(
+      `/lines/${TEST_LINES[1].database_id}`,
+    );
+    expect(popup?.textContent).toContain('Sentido do veículo não informado.');
+    expect(leaflet.marker).toHaveBeenCalledOnce();
+  });
+
   it('omits line claims and links when the line identity does not match the map', async () => {
     const fixture = await render();
     fixture.componentRef.setInput('popupLine', TEST_LINES[0]);
@@ -415,73 +463,276 @@ describe('MapComponent bus markers', () => {
   it.each([
     { compact: true, maxWidth: 190, maxHeight: 88 },
     { compact: false, maxWidth: 248, maxHeight: 124 },
-  ])('bounds the themed popup in compact=$compact without panning', async ({ compact, maxWidth, maxHeight }) => {
-    const fixture = await render(true, compact);
+  ])(
+    'bounds the themed popup in compact=$compact without panning',
+    async ({ compact, maxWidth, maxHeight }) => {
+      const fixture = await render(true, compact);
+      const marker = leaflet.marker.mock.results[0].value;
+      const container: HTMLElement = fixture.nativeElement.querySelector('div');
+      Object.defineProperties(container, {
+        clientWidth: { value: 320 },
+        clientHeight: { value: 196 },
+      });
+      vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 196));
+      const element = document.createElement('div');
+      element.innerHTML = `
+      <div class="leaflet-popup-content-wrapper"><div class="leaflet-popup-content"></div></div>
+      <div class="leaflet-popup-tip"></div><a class="leaflet-popup-close-button"></a>
+    `;
+      vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(-20, -60, 280, 180));
+      const options: PopupOptions = { autoPan: false };
+      const update = vi.fn();
+      marker.getPopup.mockReturnValue({ options, getElement: () => element, update });
+      leaflet.map.setView.mockClear();
+      marker.fire('popupopen');
+      expect(options.maxWidth).toBe(maxWidth);
+      expect(options.maxHeight).toBe(maxHeight);
+      expect(options.autoPan).toBe(false);
+      expect(element.style.translate).toBe('28px 68px');
+      expect(
+        element.querySelector<HTMLElement>('.leaflet-popup-content-wrapper')?.style.background,
+      ).toBe('var(--bg-card)');
+      expect(element.querySelector('.leaflet-popup-close-button')?.getAttribute('aria-label')).toBe(
+        'Encerrar seleção do ônibus',
+      );
+      expect(element.querySelector<HTMLElement>('.leaflet-popup-content')?.tabIndex).toBe(0);
+      expect(element.querySelector<HTMLElement>('.leaflet-popup-content')?.style.margin).toBe(
+        compact ? '6px 10px' : '13px 24px',
+      );
+      expect(update).toHaveBeenCalledOnce();
+      expect(leaflet.map.setView).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, true])(
+    'shares real line and vehicle data with a compact=%s presentation',
+    async (compact) => {
+      const fixture = await render(true, compact);
+      const line = { ...TEST_LINES[0], name: 'Nome completo da linha sem substituir por destino' };
+      fixture.componentRef.setInput('fitKey', line.database_id);
+      fixture.componentRef.setInput('popupLine', line);
+      fixture.detectChanges();
+      const marker = leaflet.marker.mock.results[0].value;
+      const popup = popupElement(marker.setPopupContent.mock.lastCall?.[0]);
+      expect(popup?.querySelector('h3')?.textContent).toBe(`Linha ${line.code} • ${line.name}`);
+      expect(popup?.querySelector('strong')?.textContent).toBe(`Prefixo: ${testBuses[0].prefix}`);
+      expect(popup?.textContent).toContain(
+        testBuses[0].status === 'moving' ? 'Em movimento' : 'Parado',
+      );
+      const time = popup?.querySelector('time');
+      expect(time?.dateTime).toBe(testBuses[0].observed_at);
+      expect(time?.getAttribute('aria-label')).toContain('Última observação:');
+      expect(popup?.textContent).toContain(
+        compact ? 'Sentido não informado.' : 'Sentido do veículo não informado.',
+      );
+      expect(popup?.textContent).not.toContain('Origem:');
+      expect(popup?.textContent).not.toContain('Destino:');
+      expect(popup?.querySelector('a')?.getAttribute('href')).toBe(`/lines/${line.database_id}`);
+      expect(popup?.querySelector('a')?.style.minHeight).toBe('44px');
+      if (compact) {
+        const name = popup?.querySelector('h3 span');
+        expect(name?.getAttribute('title')).toBe(line.name);
+        expect(popup?.querySelector<HTMLElement>('h3 span')?.style.textOverflow).toBe('ellipsis');
+        expect(time?.textContent).toContain('Obs.:');
+        expect(popup?.style.fontSize).toBe('11px');
+      } else {
+        expect(time?.textContent).toContain('Última observação:');
+        expect(popup?.style.fontSize).toBe('12px');
+      }
+      expect(leaflet.marker).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([false, true])(
+    'accepts page selection in compact=%s without echoing events or panning on updates',
+    async (compact) => {
+      const fixture = await render(true, compact);
+      const changes: Array<string | null> = [];
+      fixture.componentInstance.selectedBusChange.subscribe((prefix) => changes.push(prefix));
+      const marker = leaflet.marker.mock.results[0].value;
+      fixture.componentRef.setInput('selectedBusPrefix', testBuses[0].prefix);
+      fixture.detectChanges();
+      expect(marker.setZIndexOffset).toHaveBeenLastCalledWith(1000);
+      expect(marker.openPopup).toHaveBeenCalledOnce();
+      expect(leaflet.map.panInside).toHaveBeenCalledOnce();
+      expect(changes).toEqual([]);
+      leaflet.map.panInside.mockClear();
+      leaflet.map.fitBounds.mockClear();
+      fixture.componentRef.setInput('buses', [{ ...testBuses[0], lat: testBuses[0].lat + 0.001 }]);
+      fixture.detectChanges();
+      expect(leaflet.marker).toHaveBeenCalledOnce();
+      expect(marker.openPopup).toHaveBeenCalledOnce();
+      expect(marker.closePopup).not.toHaveBeenCalled();
+      expect(leaflet.map.panInside).not.toHaveBeenCalled();
+      expect(leaflet.map.fitBounds).not.toHaveBeenCalled();
+      marker.fire('popupclose');
+      expect(changes).toEqual([null]);
+      fixture.componentRef.setInput('selectedBusPrefix', null);
+      fixture.detectChanges();
+      marker.fire('popupopen');
+      expect(changes).toEqual([null, testBuses[0].prefix]);
+      fixture.destroy();
+      expect(changes).toEqual([null, testBuses[0].prefix]);
+    },
+  );
+
+  it('clears controlled selection without echoing and leaves another map independent', async () => {
+    const controlled = await render();
     const marker = leaflet.marker.mock.results[0].value;
+    const standalone = await render();
+    const other = leaflet.marker.mock.results[1].value;
+    controlled.componentRef.setInput('selectedBusPrefix', testBuses[0].prefix);
+    controlled.detectChanges();
+    expect(marker.setZIndexOffset).toHaveBeenLastCalledWith(1000);
+    expect(other.setZIndexOffset).not.toHaveBeenCalled();
+    const changes: Array<string | null> = [];
+    controlled.componentInstance.selectedBusChange.subscribe((prefix) => changes.push(prefix));
+    controlled.componentRef.setInput('selectedBusPrefix', null);
+    controlled.detectChanges();
+    expect(marker.closePopup).toHaveBeenCalledOnce();
+    expect(marker.setZIndexOffset).toHaveBeenLastCalledWith(0);
+    expect(changes).toEqual([]);
+    standalone.destroy();
+    controlled.destroy();
+  });
+
+  it('switches complete shapes and repeated stops atomically without recreating live buses', async () => {
+    const fixture = await render(true, true, true);
+    const markerResult = leaflet.marker.mock.results[0];
+    if (markerResult.type !== 'return') throw new Error('Marker creation failed');
+    const busMarker = markerResult.value;
+    busMarker.fire('popupopen');
     const container: HTMLElement = fixture.nativeElement.querySelector('div');
     Object.defineProperties(container, {
       clientWidth: { value: 320 },
       clientHeight: { value: 196 },
     });
-    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 320, 196));
-    const element = document.createElement('div');
-    element.innerHTML = `
-      <div class="leaflet-popup-content-wrapper"><div class="leaflet-popup-content"></div></div>
-      <div class="leaflet-popup-tip"></div><a class="leaflet-popup-close-button"></a>
-    `;
-    vi.spyOn(element, 'getBoundingClientRect').mockReturnValue(new DOMRect(-20, -60, 280, 180));
-    const options: PopupOptions = { autoPan: false };
-    const update = vi.fn();
-    marker.getPopup.mockReturnValue({ options, getElement: () => element, update });
-    leaflet.map.setView.mockClear();
-    marker.fire('popupopen');
-    expect(options.maxWidth).toBe(maxWidth);
-    expect(options.maxHeight).toBe(maxHeight);
-    expect(options.autoPan).toBe(false);
-    expect(element.style.translate).toBe('28px 68px');
-    expect(
-      element.querySelector<HTMLElement>('.leaflet-popup-content-wrapper')?.style.background,
-    ).toBe('var(--bg-card)');
-    expect(
-      element.querySelector('.leaflet-popup-close-button')?.getAttribute('aria-label'),
-    ).toBe('Encerrar seleção do ônibus');
-    expect(element.querySelector<HTMLElement>('.leaflet-popup-content')?.tabIndex).toBe(0);
-    expect(element.querySelector<HTMLElement>('.leaflet-popup-content')?.style.margin).toBe(
-      compact ? '6px 10px' : '13px 24px',
-    );
-    expect(update).toHaveBeenCalledOnce();
-    expect(leaflet.map.setView).not.toHaveBeenCalled();
+    const patterns =
+      PreviewJourneyPatternsResponseSchema.parse(referenceJourneyFixture()).data.patterns;
+    for (const [index, pattern] of patterns.entries()) {
+      fixture.componentRef.setInput('journeyPattern', pattern);
+      fixture.detectChanges();
+      expect(leaflet.polyline).toHaveBeenLastCalledWith(
+        pattern.geometry?.coordinates.map(([lng, lat]) => [lat, lng]),
+        expect.any(Object),
+      );
+      expect(leaflet.polyline).toHaveBeenCalledTimes(index + 1);
+      expect(leaflet.marker).toHaveBeenCalledOnce();
+    }
+    expect(leaflet.circleMarker).toHaveBeenCalledTimes(36);
+    expect(leaflet.map.fitBounds).toHaveBeenCalledTimes(2);
+    const firstLine = leaflet.polyline.mock.results[0];
+    if (firstLine.type !== 'return') throw new Error('Line creation failed');
+    expect(firstLine.value.remove).toHaveBeenCalledOnce();
+    for (const result of leaflet.circleMarker.mock.results.slice(0, 19)) {
+      if (result.type !== 'return') throw new Error('Stop creation failed');
+      expect(result.value.remove).toHaveBeenCalledOnce();
+    }
+    leaflet.map.fitBounds.mockClear();
+    const updated = { ...testBuses[1], prefix: testBuses[0].prefix };
+    fixture.componentRef.setInput('buses', [updated]);
+    fixture.detectChanges();
+    expect(busMarker.setLatLng).toHaveBeenLastCalledWith([updated.lat, updated.lng]);
+    expect(busMarker.closePopup).not.toHaveBeenCalled();
+    expect(leaflet.map.fitBounds).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('shares real line and vehicle data with a compact=%s presentation', async (compact) => {
-    const fixture = await render(true, compact);
-    const line = { ...TEST_LINES[0], name: 'Nome completo da linha sem substituir por destino' };
-    fixture.componentRef.setInput('fitKey', line.database_id);
+  it('never connects stops or uses legacy route points when GTFS geometry is unavailable', async () => {
+    const fixture = await render(true, true, true);
+    const raw = referenceJourneyFixture();
+    raw.data.patterns[0] = { ...raw.data.patterns[0], geometry_status: 'unavailable' };
+    const response = PreviewJourneyPatternsResponseSchema.parse({
+      data: {
+        ...raw.data,
+        patterns: [{ ...raw.data.patterns[0], geometry: null, bbox: null }],
+      },
+    });
+    fixture.componentRef.setInput(
+      'routePoints',
+      TEST_STOPS.map(({ lat, lng }) => ({ lat, lng })),
+    );
+    fixture.componentRef.setInput('journeyPattern', response.data.patterns[0]);
+    fixture.detectChanges();
+    expect(leaflet.polyline).not.toHaveBeenCalled();
+    expect(leaflet.circleMarker).toHaveBeenCalledTimes(19);
+  });
+  it('opts into the details popup without prefix or technical labels and preserves the default variant', async () => {
+    const fixture = await render(true, true);
+    const line = TEST_LINES[0];
+    const pattern =
+      PreviewJourneyPatternsResponseSchema.parse(referenceJourneyFixture()).data.patterns[0];
     fixture.componentRef.setInput('popupLine', line);
+    fixture.componentRef.setInput('fitKey', line.database_id);
+    fixture.componentRef.setInput('journeyPattern', pattern);
+    fixture.componentRef.setInput('busPopupVariant', 'line-details');
+    fixture.componentRef.setInput('busProgress', {
+      lineId: line.database_id,
+      vehiclePrefix: testBuses[0].prefix,
+      feedVersionId: pattern.feed_version_id,
+      patternId: pattern.pattern_id,
+      label: 'Próxima parada: Middle',
+      distance: 'Distância estimada pelo percurso: 87 m',
+      direction: null,
+    });
     fixture.detectChanges();
     const marker = leaflet.marker.mock.results[0].value;
     const popup = popupElement(marker.setPopupContent.mock.lastCall?.[0]);
-    expect(popup?.querySelector('h3')?.textContent).toBe(`Linha ${line.code} • ${line.name}`);
-    expect(popup?.querySelector('strong')?.textContent).toBe(`Prefixo: ${testBuses[0].prefix}`);
-    expect(popup?.textContent).toContain(testBuses[0].status === 'moving' ? 'Em movimento' : 'Parado');
-    const time = popup?.querySelector('time');
-    expect(time?.dateTime).toBe(testBuses[0].observed_at);
-    expect(time?.getAttribute('aria-label')).toContain('Última observação:');
-    expect(popup?.textContent).toContain(compact ? 'Sentido não informado.' : 'Sentido do veículo não informado.');
-    expect(popup?.textContent).not.toContain('Origem:');
-    expect(popup?.textContent).not.toContain('Destino:');
-    expect(popup?.querySelector('a')?.getAttribute('href')).toBe(`/lines/${line.database_id}`);
-    expect(popup?.querySelector('a')?.style.minHeight).toBe('44px');
-    if (compact) {
-      const name = popup?.querySelector('h3 span');
-      expect(name?.getAttribute('title')).toBe(line.name);
-      expect(popup?.querySelector<HTMLElement>('h3 span')?.style.textOverflow).toBe('ellipsis');
-      expect(time?.textContent).toContain('Obs.:');
-      expect(popup?.style.fontSize).toBe('11px');
-    } else {
-      expect(time?.textContent).toContain('Última observação:');
-      expect(popup?.style.fontSize).toBe('12px');
-    }
-    expect(leaflet.marker).toHaveBeenCalledOnce();
+    expect(popup.querySelector('h3')?.textContent).toBe(line.code);
+    expect(popup.textContent).toContain(line.name);
+    expect(popup.textContent).toContain('Próxima parada: Middle');
+    expect(popup.textContent).toContain('87 m');
+    expect(popup.textContent).not.toContain(testBuses[0].prefix);
+    expect(popup.textContent).not.toMatch(
+      /Prefixo|associação provisória|Sentido não informado|candidate_only/,
+    );
+    expect(popup.querySelector('style')?.textContent).toContain(
+      '::-webkit-scrollbar{display:none}',
+    );
+    const container: HTMLElement = fixture.nativeElement.querySelector('div');
+    Object.defineProperties(container, {
+      clientWidth: { value: 320 },
+      clientHeight: { value: 196 },
+    });
+    const element = document.createElement('div');
+    const content = document.createElement('div');
+    content.className = 'leaflet-popup-content';
+    content.append(popup);
+    element.append(content);
+    marker.getPopup.mockReturnValue({ options: {}, getElement: () => element, update: vi.fn() });
+    leaflet.map.setView.mockClear();
+    marker.fire('popupopen');
+    expect(content.style.overflowY).toBe('auto');
+    expect(content.style.scrollbarWidth).toBe('none');
+    expect(content.style.margin).toBe('5px 9px');
+    expect(content.tabIndex).toBe(0);
+    expect(leaflet.map.setView).not.toHaveBeenCalled();
+
+    fixture.componentRef.setInput('busProgress', {
+      lineId: line.database_id,
+      vehiclePrefix: 'different-bus',
+      feedVersionId: pattern.feed_version_id,
+      patternId: pattern.pattern_id,
+      label: 'Wrong candidate',
+      distance: '87 m',
+      direction: 'Wrong direction',
+    });
+    fixture.detectChanges();
+    expect(popupElement(marker.setPopupContent.mock.lastCall?.[0]).textContent).not.toContain(
+      'Wrong',
+    );
+    expect(leaflet.featureGroup).toHaveBeenCalledOnce();
+    expect(leaflet.featureGroup).toHaveBeenCalledWith([marker]);
+    expect(leaflet.featureGroup.mock.results[0].value.getBounds).toHaveBeenCalledOnce();
+    expect(marker.getLatLng).toHaveBeenCalledOnce();
+    expect(leaflet.map.setView).toHaveBeenLastCalledWith([testBuses[0].lat, testBuses[0].lng], 16, {
+      animate: false,
+    });
+    fixture.componentRef.setInput('busPopupVariant', 'default');
+    fixture.detectChanges();
+    expect(popupElement(marker.setPopupContent.mock.lastCall?.[0]).textContent).toContain(
+      'Prefixo: ' + testBuses[0].prefix,
+    );
+    expect(leaflet.featureGroup).toHaveBeenCalledOnce();
+    fixture.destroy();
   });
 });

@@ -88,3 +88,5 @@ export const PreviewJourneyPatternsResponseSchema = z.object({
 export type JourneyLineString = z.infer<typeof JourneyLineStringSchema>;
 export type OperationalJourneyPatternsResponse = z.infer<typeof OperationalJourneyPatternsResponseSchema>;
 export type PreviewJourneyPatternsResponse = z.infer<typeof PreviewJourneyPatternsResponseSchema>;
+export type PreviewJourneyPattern = z.infer<typeof PreviewJourneyPatternSchema>;
+export type JourneyPattern = PreviewJourneyPattern | z.infer<typeof OperationalJourneyPatternSchema>;
