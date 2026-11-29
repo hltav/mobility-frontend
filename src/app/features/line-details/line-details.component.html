@@ -69,16 +69,31 @@
     }
   </div>
   @if (!isLoading() && !lineError() && line(); as currentLine) {
-    @if (journeys.message()) {
-      <p class="details-note" role="status">{{ journeys.message() }}</p>
-      @if (journeys.state() === 'error' && popupLine(); as loadedLine) {
+    @if (journeys.state() === 'loading') {
+      <p class="details-note" role="status">Carregando percurso…</p>
+    } @else if (journeys.state() === 'error') {
+      <p class="details-note" role="status">Não foi possível carregar o percurso.</p>
+      @if (popupLine(); as loadedLine) {
         <button type="button" (click)="journeys.load(loadedLine.database_id)">
           Tentar novamente
         </button>
       }
+    } @else if (journeys.state() === 'unavailable' && !selectedBus()) {
+      <p class="details-note" role="status">Percurso indisponível no momento.</p>
     }
-    @if (journeys.patterns().length) {
-      <div class="journey-picker" role="group" aria-label="Percursos disponíveis">
+    <div class="journey-picker" role="group" aria-label="Sentido e percursos da linha">
+      @let destination = currentLine.expected_destination?.trim() || currentLine.destination.trim() || 'Destino indisponível';
+      <button
+        type="button"
+        class="journey-option is-selected line-destination"
+        [disabled]="!canSwitchDirection() || switchingDirection()"
+        [attr.aria-label]="!canSwitchDirection() ? destination : 'Trocar sentido. Destino atual: ' + destination"
+        [attr.title]="destination"
+        (click)="switchDirection()"
+      >
+        <span>{{ destination }}</span>
+      </button>
+      @if (journeys.patterns().length > 1) {
         @for (pattern of journeys.patterns(); track journeys.key(pattern)) {
           <button
             type="button"
@@ -93,15 +108,8 @@
             <span>{{ pattern.headsign?.trim() || journeys.label(pattern) }}</span>
           </button>
         }
-      </div>
-    }
-    @if (previewPattern(); as selectedJourney) {
-      @if (!selectedJourney.geometry) {
-        <p class="details-note" role="status">
-          O desenho deste percurso ainda não está disponível.
-        </p>
       }
-    }
+    </div>
     <section #mapCard class="line-map-card" aria-label="Mapa da linha">
       <div class="line-map-canvas">
         <span class="map-live-badge"
@@ -112,17 +120,16 @@
           [fitKey]="popupLine()?.database_id ?? null"
           [popupLine]="popupLine()"
           busPopupVariant="line-details"
+          [inlineBusSelection]="true"
           [busProgress]="popupProgress()"
           [compact]="true"
-          [journeyMode]="gtfsPreviewActive()"
-          [journeyPattern]="previewPattern()"
+          [journeyMode]="true"
+          [journeyPattern]="mapJourneyPattern()"
           [adaptiveBusMarkers]="true"
           [buses]="buses()"
           [selectedBusPrefix]="selectedBusPrefix()"
           (selectedBusChange)="selectBus($event)"
-          [routePoints]="gtfsPreviewActive() ? [] : routePoints()"
           [userPoint]="userLocation()"
-          [focusedPoint]="gtfsPreviewActive() ? null : selectedStop()"
           [centerLat]="currentLine.origin_lat ?? -23.5505"
           [centerLng]="currentLine.origin_lng ?? -46.6333"
         />
@@ -167,57 +174,46 @@
             class="vehicle-card"
             [class.is-selected]="selectedBusPrefix() === bus.prefix"
             [attr.aria-pressed]="selectedBusPrefix() === bus.prefix"
-            [attr.aria-label]="'Ônibus ' + bus.prefix + ', ' + vehicleState(bus)"
-            [attr.aria-controls]="selectedBus() ? 'bus-journey-context' : null"
+            [attr.aria-label]="'Ônibus ' + bus.prefix"
+            [attr.aria-controls]="selectedBusPrefix() === bus.prefix ? 'bus-journey-context' : null"
             (click)="toggleBus(bus.prefix)"
           >
-            <span class="vehicle-top">
-              <span class="vehicle-prefix">{{ bus.prefix }}</span>
-              <span class="vehicle-selection-icon" aria-hidden="true">{{
-                selectedBusPrefix() === bus.prefix ? '✓' : '•'
-              }}</span>
-            </span>
-            <span
-              class="vehicle-eta"
-              aria-label="Previsão de chegada indisponível"
-              title="Previsão de chegada indisponível"
-              >— min</span
-            >
-            <span class="vehicle-state">{{ vehicleState(bus) }}</span>
+            <span class="vehicle-prefix">{{ bus.prefix }}</span>
           </button>
         }
       </div>
     </section>
 
-    @if (selectedBus(); as bus) {
+    @if (staticJourneyPattern() || selectedBus()) {
       <section class="stops-section gtfs-stops-section" aria-labelledby="gtfs-stops-title">
-        <app-vehicle-telemetry
-          id="bus-journey-context"
-          [bus]="bus"
-          [movement]="vehicleState(bus)"
-          [progress]="progressPresentation()"
-          [observation]="bus.observed_at ? relativeTime(bus.observed_at) : null"
-          [distance]="telemetryDistance()"
-          [error]="stopProgress.error()"
-          [loading]="stopProgress.loading()"
-          (cleared)="selectBus(null)"
-        />
-        @if (previewPattern(); as pattern) {
+        @if (selectedBus(); as bus) {
+          <app-vehicle-telemetry
+            id="bus-journey-context"
+            [bus]="bus"
+            [movement]="vehicleState(bus)"
+            [progress]="progressPresentation()"
+            [observation]="bus.observed_at ? relativeTime(bus.observed_at) : null"
+            [distance]="telemetryDistance()"
+            [etaMinutes]="etaForBus(bus.prefix)"
+            [error]="stopProgress.error()"
+            [loading]="stopProgress.loading()"
+            (cleared)="selectBus(null)"
+          />
+        }
+        @if (staticJourneyPattern(); as pattern) {
           <app-journey-stops
             [pattern]="pattern"
             [fix]="stopGpsFix()"
             [vehicleMode]="true"
-            [vehicleProgress]="selectedProgress()"
+            [vehicleProgress]="timelineProgress()"
             [observationTime]="lastUpdated()?.getTime() ?? 0"
           />
         } @else {
           <h2 id="gtfs-stops-title">Paradas do percurso</h2>
-          <p class="details-state">
-            {{
-              journeys.state() === 'loading'
-                ? 'Carregando paradas…'
-                : 'Paradas deste percurso indisponíveis no momento.'
-            }}
+          <p class="details-state" role="status">
+            {{ journeys.state() === 'loading'
+              ? 'Carregando percurso…'
+              : 'Percurso indisponível no momento.' }}
           </p>
         }
       </section>
@@ -243,19 +239,18 @@
       @if (mapExpanded()) {
         <app-map
           [height]="'calc(100dvh - 160px)'"
-          [journeyMode]="gtfsPreviewActive()"
-          [journeyPattern]="previewPattern()"
+          [journeyMode]="true"
+          [journeyPattern]="mapJourneyPattern()"
           [fitKey]="popupLine()?.database_id ?? null"
           [popupLine]="popupLine()"
           busPopupVariant="line-details"
+          [inlineBusSelection]="true"
           [busProgress]="popupProgress()"
           [adaptiveBusMarkers]="true"
           [buses]="buses()"
           [selectedBusPrefix]="selectedBusPrefix()"
           (selectedBusChange)="selectBus($event)"
-          [routePoints]="gtfsPreviewActive() ? [] : routePoints()"
           [userPoint]="userLocation()"
-          [focusedPoint]="gtfsPreviewActive() ? null : selectedStop()"
           [centerLat]="currentLine.origin_lat ?? -23.5505"
           [centerLng]="currentLine.origin_lng ?? -46.6333"
         />

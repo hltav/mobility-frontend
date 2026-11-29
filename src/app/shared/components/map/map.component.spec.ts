@@ -1,10 +1,16 @@
 import { TestBed } from '@angular/core/testing';
-import type { DivIconOptions, LatLngExpression, PolylineOptions, PopupOptions } from 'leaflet';
+import type {
+  DivIconOptions,
+  LatLngExpression,
+  PolylineOptions,
+  PopupOptions,
+  TooltipOptions,
+} from 'leaflet';
 import { TEST_LINES, TEST_STOPS } from '../../../../testing/fixtures/transit.fixture';
 import { RealTimeBusSchema } from '../../../core/schemas/real-timeBus.schema';
 import { MapComponent } from './map.component';
-import { PreviewJourneyPatternsResponseSchema } from '../../../core/schemas/journey-pattern.schema';
-import { referenceJourneyFixture } from '../../../../testing/fixtures/journey-pattern.fixture';
+import { PreviewJourneyPatternsResponseSchema, LinePreviewJourneyPatternsResponseSchema } from '../../../core/schemas/journey-pattern.schema';
+import { lineJourneyPreviewFixture, referenceJourneyFixture } from '../../../../testing/fixtures/journey-pattern.fixture';
 
 const testBuses = TEST_LINES[0].buses.map((bus) => RealTimeBusSchema.parse(bus));
 
@@ -25,7 +31,11 @@ const leaflet = vi.hoisted(() => {
   const marker = vi.fn((position: LatLngExpression) => {
     let currentPosition = position;
     const events = new Map<string, () => void>();
+    const element = document.createElement('div');
+    element.setAttribute('role', 'button');
+    element.tabIndex = 0;
     return {
+      getElement: vi.fn(() => element),
       addTo: vi.fn().mockReturnThis(),
       bindPopup: vi.fn<(content: HTMLElement, options: PopupOptions) => void>().mockReturnThis(),
       setPopupContent: vi.fn<(content: HTMLElement) => void>(),
@@ -75,7 +85,8 @@ const leaflet = vi.hoisted(() => {
   );
   const circleMarker = vi.fn(() => ({
     addTo: vi.fn().mockReturnThis(),
-    bindTooltip: vi.fn().mockReturnThis(),
+    bindTooltip: vi.fn<(content: HTMLElement, options?: TooltipOptions) => void>().mockReturnThis(),
+    getTooltip: vi.fn(),
     remove: vi.fn(),
   }));
   return {
@@ -115,11 +126,12 @@ describe('MapComponent bus markers', () => {
     TestBed.configureTestingModule({ imports: [MapComponent] });
   });
 
-  async function render(adaptive = true, compact = false, journeyMode = false) {
+  async function render(adaptive = true, compact = false, journeyMode = false, inline = false) {
     const fixture = TestBed.createComponent(MapComponent);
     fixture.componentRef.setInput('adaptiveBusMarkers', adaptive);
     fixture.componentRef.setInput('compact', compact);
     fixture.componentRef.setInput('journeyMode', journeyMode);
+    fixture.componentRef.setInput('inlineBusSelection', inline);
     fixture.componentRef.setInput('buses', [testBuses[0]]);
     fixture.detectChanges();
     await vi.dynamicImportSettled();
@@ -289,6 +301,70 @@ describe('MapComponent bus markers', () => {
     leaflet.setZoom(18);
     expect(leaflet.marker.mock.results[0].value.setIcon).not.toHaveBeenCalled();
   });
+
+  it.each([false, true])(
+    'opts into green inline selection without bus popups in compact=%s',
+    async (compact) => {
+      const fixture = await render(true, compact, false, true);
+      fixture.componentRef.setInput('buses', testBuses.slice(0, 2));
+      fixture.detectChanges();
+      const first = leaflet.marker.mock.results[0].value;
+      const second = leaflet.marker.mock.results[1].value;
+      const changes: Array<string | null> = [];
+      fixture.componentInstance.selectedBusChange.subscribe((value) => changes.push(value));
+      const color = document.createElement('div');
+      color.style.background = '#4B8501';
+      const green = color.style.background;
+      color.style.background = '#2563eb';
+      const blue = color.style.background;
+      const visual = (marker: typeof first) =>
+        iconContent(marker.setIcon.mock.lastCall?.[0].options).querySelector('svg')?.parentElement;
+      expect(first.bindPopup).not.toHaveBeenCalled();
+      expect(second.bindPopup).not.toHaveBeenCalled();
+      first.fire('click');
+      expect(changes).toEqual([testBuses[0].prefix]);
+      expect(visual(first)?.style.background).toBe(green);
+      expect(visual(first)?.style.boxShadow).toContain('5px');
+      expect(visual(first)?.style.width).toBe(compact ? '20px' : '26px');
+      expect(first.setIcon.mock.lastCall?.[0].options.iconSize).toEqual([44, 44]);
+      expect(first.setIcon.mock.lastCall?.[0].options.iconAnchor).toEqual([22, 22]);
+      expect(first.getElement().getAttribute('aria-pressed')).toBe('true');
+      expect(first.getElement().getAttribute('aria-label')).toContain(testBuses[0].prefix);
+      expect(first.getElement().tabIndex).toBe(0);
+      second.fire('click');
+      expect(visual(first)?.style.background).toBe(blue);
+      expect(visual(second)?.style.background).toBe(green);
+      expect(first.getElement().getAttribute('aria-pressed')).toBe('false');
+      fixture.componentRef.setInput('selectedBusPrefix', testBuses[1].prefix);
+      fixture.detectChanges();
+      leaflet.map.panInside.mockClear();
+      leaflet.map.fitBounds.mockClear();
+      const updated = { ...testBuses[1], lat: testBuses[1].lat + 0.0001 };
+      fixture.componentRef.setInput('buses', [testBuses[0], updated]);
+      fixture.detectChanges();
+      expect(leaflet.marker).toHaveBeenCalledTimes(2);
+      expect(second.setLatLng).toHaveBeenLastCalledWith([updated.lat, updated.lng]);
+      expect(visual(second)?.style.background).toBe(green);
+      expect(leaflet.map.panInside).not.toHaveBeenCalled();
+      expect(leaflet.map.fitBounds).not.toHaveBeenCalled();
+      fixture.componentRef.setInput('selectedBusPrefix', testBuses[0].prefix);
+      fixture.detectChanges();
+      expect(visual(first)?.style.background).toBe(green);
+      expect(visual(second)?.style.background).toBe(blue);
+      expect(first.openPopup).not.toHaveBeenCalled();
+      expect(second.openPopup).not.toHaveBeenCalled();
+      expect(first.setPopupContent).not.toHaveBeenCalled();
+      fixture.componentRef.setInput('selectedBusPrefix', null);
+      fixture.detectChanges();
+      expect(visual(first)?.style.background).toBe(blue);
+      first.fire('click');
+      fixture.componentRef.setInput('buses', [updated]);
+      fixture.detectChanges();
+      expect(changes.at(-1)).toBeNull();
+      expect(first.remove).toHaveBeenCalled();
+      fixture.destroy();
+    },
+  );
 
   it.each([false, true])('selects and clears a bus in compact=%s', async (compact) => {
     await render(true, compact);
@@ -594,6 +670,119 @@ describe('MapComponent bus markers', () => {
     expect(changes).toEqual([]);
     standalone.destroy();
     controlled.destroy();
+  });
+
+  it.each([true, false])(
+    'adds and removes journey layers independently of GPS markers in inline compact=%s',
+    async (compact) => {
+      const fixture = await render(true, compact, true, true);
+      const pattern =
+        PreviewJourneyPatternsResponseSchema.parse(referenceJourneyFixture()).data.patterns[0];
+      const busMarker = leaflet.marker.mock.results[0].value;
+      expect(leaflet.polyline).not.toHaveBeenCalled();
+      expect(leaflet.circleMarker).not.toHaveBeenCalled();
+
+      fixture.componentRef.setInput('selectedBusPrefix', testBuses[0].prefix);
+      fixture.componentRef.setInput('journeyPattern', pattern);
+      fixture.detectChanges();
+      expect(leaflet.polyline).toHaveBeenCalledWith(
+        pattern.geometry?.coordinates.map(([lng, lat]) => [lat, lng]),
+        expect.any(Object),
+      );
+      expect(leaflet.circleMarker).toHaveBeenCalledTimes(pattern.stops.length);
+      expect(busMarker.openPopup).not.toHaveBeenCalled();
+
+      fixture.componentRef.setInput('selectedBusPrefix', null);
+      fixture.componentRef.setInput('journeyPattern', null);
+      fixture.detectChanges();
+      expect(leaflet.polyline.mock.results[0].value.remove).toHaveBeenCalledOnce();
+      for (const stop of leaflet.circleMarker.mock.results) {
+        expect(stop.value.remove).toHaveBeenCalledOnce();
+      }
+      expect(leaflet.marker).toHaveBeenCalledOnce();
+      expect(busMarker.remove).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps journey layers and bus popups available without inline selection', async () => {
+    const fixture = await render(true, true, true);
+    const pattern =
+      PreviewJourneyPatternsResponseSchema.parse(referenceJourneyFixture()).data.patterns[0];
+    fixture.componentRef.setInput('journeyPattern', pattern);
+    fixture.detectChanges();
+    expect(leaflet.polyline).toHaveBeenCalledOnce();
+    expect(leaflet.circleMarker).toHaveBeenCalledTimes(pattern.stops.length);
+    expect(leaflet.marker.mock.results[0].value.bindPopup).toHaveBeenCalledOnce();
+    expect(leaflet.circleMarker.mock.results[0].value.bindTooltip).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ textContent: `${pattern.stops[0].pattern_sequence} — ${pattern.stops[0].name}` }),
+    );
+  });
+
+  it('draws the complete published shape and numbers every occurrence without projecting GPS', async () => {
+    const fixture = await render(true, true, true, true);
+    const raw = lineJourneyPreviewFixture();
+    const fixturePattern = raw.data.patterns[0];
+    fixturePattern.stops = fixturePattern.stops.map((stop, index) =>
+      index === 79 ? stop : { ...stop, lng: stop.lng + index * 0.0001 },
+    );
+    const pattern = LinePreviewJourneyPatternsResponseSchema.parse(raw).data.patterns[0];
+    fixture.componentRef.setInput('publishedJourneyPattern', pattern);
+    fixture.detectChanges();
+    expect(leaflet.polyline).toHaveBeenCalledExactlyOnceWith(
+      pattern.geometry?.coordinates.map(([lng, lat]) => [lat, lng]),
+      expect.any(Object),
+    );
+    expect(leaflet.circleMarker).not.toHaveBeenCalled();
+    const icons = leaflet.divIcon.mock.results
+      .map(({ value }) => value)
+      .filter(({ options }) => options.className === 'gtfs-preview-stop');
+    const sequences: number[] = [];
+    expect(icons).toHaveLength(79);
+    for (const icon of icons) {
+      const circles = icon.options.html;
+      if (!(circles instanceof HTMLElement)) throw new Error('Expected visible marker content');
+      const width = 26 * circles.childElementCount;
+      expect(icon.options.iconSize).toEqual([width, 26]);
+      expect(icon.options.iconAnchor).toEqual([width / 2, 13]);
+      for (const circle of Array.from(circles.children)) {
+        if (!(circle instanceof HTMLElement)) throw new Error('Expected a numbered circle');
+        const sequence = Number(circle.textContent);
+        const stop = pattern.stops[sequence - 1];
+        expect(circle.textContent).toBe(String(stop.pattern_sequence));
+        expect(circle.style.borderRadius).toBe('50%');
+        expect(circle.style.placeItems).toBe('center');
+        expect(leaflet.marker).toHaveBeenCalledWith([stop.lat, stop.lng],
+          expect.objectContaining({ icon, interactive: false, keyboard: false }));
+        sequences.push(sequence);
+      }
+    }
+    expect(sequences).toEqual([1, 80, ...Array.from({ length: 78 }, (_, i) => i + 2)]);
+    const terminals = icons[0].options.html;
+    if (!(terminals instanceof HTMLElement)) throw new Error('Expected coincident terminal circles');
+    expect((terminals.firstElementChild as HTMLElement).style.background).toBe('rgb(75, 133, 1)');
+    expect((terminals.lastElementChild as HTMLElement).style.borderStyle).toBe('dashed');
+    expect(leaflet.marker).toHaveBeenCalledTimes(80); // One live bus and 79 geographic points.
+    const marker = leaflet.marker.mock.results[0].value;
+    expect(marker.setLatLng).not.toHaveBeenCalled();
+    marker.fire('click');
+    fixture.detectChanges();
+    expect(marker.openPopup).not.toHaveBeenCalled();
+    expect(marker.setLatLng).not.toHaveBeenCalled();
+    const fitCalls = leaflet.map.fitBounds.mock.calls.length;
+    fixture.componentRef.setInput('publishedStopRange', [41, 42]);
+    fixture.detectChanges();
+    expect(leaflet.polyline).toHaveBeenCalledOnce();
+    expect(leaflet.map.fitBounds).toHaveBeenCalledTimes(fitCalls);
+    const filtered = leaflet.divIcon.mock.results.slice(-2).map(({ value }) => value);
+    expect(filtered.map((icon) => iconContent(icon.options).textContent)).toEqual(['41', '42']);
+    expect(leaflet.marker).toHaveBeenCalledTimes(82);
+    fixture.componentRef.setInput('publishedJourneyPattern', null);
+    fixture.detectChanges();
+    expect(leaflet.polyline.mock.results[0].value.remove).toHaveBeenCalledOnce();
+    for (const stop of leaflet.marker.mock.results.slice(1)) {
+      expect(stop.value.remove).toHaveBeenCalledOnce();
+    }
+    expect(marker.remove).not.toHaveBeenCalled();
   });
 
   it('switches complete shapes and repeated stops atomically without recreating live buses', async () => {

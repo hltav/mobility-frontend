@@ -14,7 +14,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, ActivatedRoute } from '@angular/router';
-import { EMPTY, Subscription, catchError, finalize, interval, of, switchMap } from 'rxjs';
+import { EMPTY, Subscription, catchError, filter, finalize, firstValueFrom, interval, of, switchMap, takeUntil } from 'rxjs';
 import { BusLine } from '../../core/schemas/bus-line.schema';
 import { LineStop } from '../../core/schemas/bus-line-service.schema';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
@@ -26,6 +26,7 @@ import { MapComponent, MapPoint } from '../../shared/components/map/map.componen
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { ToastService } from '../../shared/services/toast.service';
 import { VehicleTelemetryComponent } from './vehicle-telemetry.component';
+import { vehicleEtaMinutes } from './vehicle-eta-presentation';
 import { displayStopDistance } from './journey-stop-presentation';
 import { JourneyStopsComponent } from './journey-stops.component';
 import { StopGpsFix } from './journey-stop-reference';
@@ -35,6 +36,13 @@ import {
   selectedStopProgress,
   stopProgressPresentation,
 } from './line-stop-progress';
+
+interface OppositeDirection {
+  id: number;
+  code: string;
+  sptransId: number;
+  direction: 1 | 2;
+}
 
 @Component({
   selector: 'app-line-details',
@@ -64,9 +72,10 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
   readonly line = signal<BusLine | null>(null);
   readonly journeys = inject(LineJourneyPatterns);
   readonly stopProgress = inject(LineStopProgress);
-  readonly previewPattern = this.journeys.selected;
-  readonly gtfsPreviewActive = computed(() => true);
-  readonly previewStopCount = computed(() => this.previewPattern()?.stops.length ?? 0);
+  readonly previewPattern = computed(() => {
+    const pattern = this.journeys.selected();
+    return pattern?.official ? pattern : null;
+  });
   private readonly loadedLineId = signal<number | null>(null);
   readonly popupLine = computed(() => {
     const line = this.line();
@@ -76,6 +85,33 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
     // The successful /lines/{id} request identifies the line even if its DTO omits id.
     return { ...line, database_id: id };
   });
+  private readonly oppositeDirection = computed<OppositeDirection | null>(() => {
+    const line = this.popupLine();
+    const identity = this.journeys.lineIdentity();
+    if (
+      !line || line.circular || !identity ||
+      line.database_id !== identity.id || line.code !== identity.code ||
+      !Number.isSafeInteger(identity.sptrans_line_id) || identity.sptrans_line_id <= 0 ||
+      (line.sptrans_id != null && line.sptrans_id !== identity.sptrans_line_id) ||
+      (line.direction != null && line.direction !== identity.sptrans_direction)
+    ) return null;
+    const currentDirection = identity.sptrans_direction;
+    if (currentDirection !== 1 && currentDirection !== 2) return null;
+
+    return {
+      id: identity.id,
+      code: identity.code,
+      sptransId: identity.sptrans_line_id,
+      direction: currentDirection === 1 ? 2 : 1,
+    };
+  }, {
+    equal: (previous, current) => previous?.id === current?.id &&
+      previous?.code === current?.code && previous?.sptransId === current?.sptransId &&
+      previous?.direction === current?.direction,
+  });
+  private readonly directionResolution = signal<{ source: OppositeDirection; id: number } | null>(null);
+  readonly canSwitchDirection = computed(() => this.oppositeDirection() !== null);
+  readonly switchingDirection = signal(false);
   readonly buses = signal<RealTimeBus[]>([]);
   readonly selectedBusPrefix = signal<string | null>(null);
   readonly selectedBus = computed(
@@ -131,14 +167,57 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       : 'Atualização indisponível';
   });
 
-  readonly selectedProgress = computed(() =>
-    selectedStopProgress(
+  readonly selectedProgress = computed(() => {
+    const line = this.popupLine();
+    const pattern = this.previewPattern();
+    const progress = selectedStopProgress(
       this.stopProgress.vehicles(),
-      this.popupLine()?.database_id ?? null,
+      line?.database_id ?? null,
       this.selectedBus()?.prefix ?? null,
-      this.previewPattern(),
-    ),
-  );
+      pattern,
+    );
+    if (
+      !progress ||
+      (line?.sptrans_id != null && progress.sptrans_line_id !== line.sptrans_id) ||
+      (line?.direction != null &&
+        progress.sptrans_direction != null &&
+        progress.sptrans_direction !== line.direction) ||
+      (progress.gtfs_direction_id != null && progress.gtfs_direction_id !== pattern?.gtfs_direction_id)
+    ) {
+      return null;
+    }
+    return progress;
+  });
+  readonly staticJourneyPattern = computed(() => {
+    const pattern = this.previewPattern();
+    return pattern?.geometry_status === 'valid' && pattern.geometry ? pattern : null;
+  });
+
+  readonly timelineProgress = computed(() => {
+    const pattern = this.staticJourneyPattern();
+    const progress = this.selectedProgress();
+    return pattern && progress?.match_status === 'matched' &&
+      (progress.gtfs_direction_id ?? null) === pattern.gtfs_direction_id
+      ? progress
+      : null;
+  });
+
+  readonly mapJourneyPattern = computed(() => {
+    const pattern = this.staticJourneyPattern();
+    // timelineProgress already checks the selected vehicle, line and GTFS direction.
+    const progress = this.timelineProgress();
+    if (
+      !pattern ||
+      !progress?.observed_at ||
+      progress.feed_version_id !== pattern.feed_version_id ||
+      progress.pattern_id !== pattern.pattern_id
+    ) {
+      return null;
+    }
+    const age = this.referenceTime() - Date.parse(progress.observed_at);
+    return age >= -30000 && age <= 120000 ? pattern : null;
+  });
+
   readonly progressPresentation = computed(() =>
     stopProgressPresentation(this.selectedProgress(), this.previewPattern(), this.referenceTime()),
   );
@@ -148,6 +227,17 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       ? displayStopDistance(this.selectedProgress()?.remaining_distance_m)
       : null,
   );
+
+  etaForBus(prefix: string) {
+    const progress = this.selectedProgress();
+    return vehicleEtaMinutes(
+      progress ? [progress] : [],
+      this.popupLine()?.database_id ?? null,
+      prefix,
+      this.previewPattern(),
+      this.referenceTime(),
+    );
+  }
 
   readonly popupProgress = computed(() => {
     const row = this.selectedProgress();
@@ -170,11 +260,12 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       const lineId = this.popupLine()?.database_id;
       const pattern = this.previewPattern();
       const selected = this.selectedBus();
-      const source = this.journeys.source();
       const refresh = this.lastUpdated()?.getTime() ?? 0;
       untracked(() =>
         this.stopProgress.load(
-          lineId != null && pattern && selected ? { lineId, pattern, source } : null,
+          lineId != null && pattern && selected
+            ? { lineId, pattern, source: 'operational' }
+            : null,
           refresh,
         ),
       );
@@ -187,8 +278,10 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       .subscribe((params) => {
         const id = Number(params.get('id'));
         this.pollingSubscription?.unsubscribe();
+        this.directionResolution.set(null);
         this.selectedBusPrefix.set(null);
         if (!Number.isSafeInteger(id) || id <= 0) {
+          this.journeys.clear();
           this.lineError.set('Linha não encontrada.');
           this.isLoading.set(false);
           return;
@@ -207,6 +300,31 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
     this.pollingSubscription?.unsubscribe();
     this.lineSubscription?.unsubscribe();
     this.initialBusesSubscription?.unsubscribe();
+  }
+
+  async switchDirection() {
+    const source = this.oppositeDirection();
+    if (!source || this.switchingDirection()) return;
+
+    this.switchingDirection.set(true);
+    try {
+      const cached = this.directionResolution();
+      const routeChanges = this.route.paramMap ?? EMPTY;
+      const id = cached?.source === source
+        ? cached.id
+        : await firstValueFrom(this.busLinesService.resolveLineDirection(source, source.direction).pipe(
+            takeUntil(routeChanges.pipe(filter((params) => Number(params.get('id')) !== source.id))),
+            takeUntilDestroyed(this.destroyRef),
+          ), { defaultValue: null });
+      if (id === null || this.oppositeDirection() !== source) return;
+
+      this.directionResolution.set({ source, id });
+      await this.router.navigate(['/lines', id]);
+    } catch {
+      // The current operational line remains selected after a failed lookup or navigation.
+    } finally {
+      this.switchingDirection.set(false);
+    }
   }
 
   loadLineDetails(id: number) {

@@ -34,6 +34,66 @@ export function operationalJourneyFixture() {
   } };
 }
 
+// Synthetic geometry and stops with the published diagnostic envelope.
+export function lineJourneyPreviewFixture() {
+  const base = previewJourneyFixture().data.patterns[0];
+  const terminal = { ...base.stops[0], gtfs_stop_id: '6201704' };
+  const stops = Array.from({ length: 80 }, (_, index) => ({
+    ...(index === 0 || index === 79 ? terminal : base.stops[1]),
+    pattern_sequence: index + 1,
+  }));
+  return {
+    data: {
+      contract_version: 1,
+      mode: 'preview',
+      preview_only: true,
+      operational_mapping_confirmed: false,
+      official: false,
+      line: { id: 14, code: '1014-10', sptrans_line_id: 35377, sptrans_direction: 2 },
+      status: 'available',
+      reason: null,
+      patterns: [{
+        ...base,
+        route_id: 3,
+        feed_version_id: 1,
+        pattern_id: 3,
+        variant_id: 3,
+        gtfs_shape_id: '84061',
+        publication_status: 'preview',
+        origin: stops[0],
+        destination: stops[79],
+        stops,
+      }],
+    },
+  };
+}
+
+export function derivedLineJourneyPreviewFixture(
+  lineId: number, cl: number, sl: 1 | 2, patternId: number, code: string, occurrenceCount: number,
+) {
+  const { data } = lineJourneyPreviewFixture();
+  const pattern = data.patterns[0];
+  const stops = pattern.stops.slice(0, occurrenceCount);
+  return { data: {
+    ...data,
+    line: { ...data.line, id: lineId, sptrans_line_id: cl, sptrans_direction: sl },
+    patterns: [{
+      ...pattern,
+      feed_version_id: 2,
+      route_id: 8,
+      variant_id: patternId,
+      pattern_id: patternId,
+      gtfs_shape_id: `derived-${code}`,
+      is_derived: true,
+      source_feed_version_id: pattern.feed_version_id,
+      parent_pattern_id: pattern.pattern_id,
+      derived_pattern_code: code,
+      destination: stops[stops.length - 1],
+      stops,
+    }],
+  } };
+}
+
 // Reference COUNTS only: synthetic shapes/stops, not the real 8000-1 dataset.
 export function referenceJourneyFixture() {
   const raw = previewJourneyFixture();

@@ -49,12 +49,16 @@ export class MapComponent implements OnInit, OnDestroy {
   readonly compact = input(false);
   readonly fitKey = input<string | number | null>(null);
   readonly busPopupVariant = input<'default' | 'line-details'>('default');
+  // Visual opt-in for details maps; other consumers keep their bus popups.
+  readonly inlineBusSelection = input(false);
   readonly busProgress = input<BusPopupProgress | null>(null);
   readonly popupLine = input<BusLine | null>(null);
   // Opt-in per-vehicle context for maps containing multiple operational lines.
   readonly popupLines = input<ReadonlyMap<string, BusLine> | null>(null);
   readonly journeyMode = input(false);
   readonly journeyPattern = input<JourneyPattern | null>(null);
+  readonly publishedJourneyPattern = input<JourneyPattern | null>(null);
+  readonly publishedStopRange = input<readonly [number, number] | null>(null);
   // Undefined keeps selection local to this map; consumers may opt into shared selection.
   readonly selectedBusPrefix = input<string | null | undefined>(undefined);
   readonly selectedBusChange = output<string | null>();
@@ -83,8 +87,9 @@ export class MapComponent implements OnInit, OnDestroy {
   private userMarker?: Marker;
   private routeLine?: Polyline;
   private journeyLine?: Polyline;
-  private journeyStops: CircleMarker[] = [];
+  private journeyStops: (CircleMarker | Marker)[] = [];
   private journeyNeedsFit = false;
+  private drawnPublishedJourney: JourneyPattern | null = null;
   private L: typeof import('leaflet') | null = null;
   private hasAutoFit = false;
   private hasRouteAutoFit = false;
@@ -104,6 +109,7 @@ export class MapComponent implements OnInit, OnDestroy {
     this.busIconSize = size;
     for (const [key, marker] of this.markers) {
       marker.setIcon(this.createBusIcon(key === this.selectedBusKey));
+      this.updateBusMarkerAccessibility(marker, key);
     }
     this.updateSelectedPopup();
   };
@@ -144,8 +150,10 @@ export class MapComponent implements OnInit, OnDestroy {
     });
     effect(() => {
       const pattern = this.journeyPattern();
+      const published = this.publishedJourneyPattern();
       const active = this.journeyMode();
-      if (this.map && this.L) this.updateJourneyPattern(active ? pattern : null);
+      const range = this.publishedStopRange();
+      if (this.map && this.L) this.updateJourneyPattern(active ? published ?? pattern : null, !!published, range);
     });
 
     effect(() => {
@@ -169,7 +177,8 @@ export class MapComponent implements OnInit, OnDestroy {
     this.destroyed = true;
     this.resizeObserver?.disconnect();
     this.clearBusSelection(true, false);
-    for (const marker of this.markers.values()) marker.off('popupopen popupclose');
+    for (const marker of this.markers.values())
+      marker.off(this.inlineBusSelection() ? 'popupopen popupclose click' : 'popupopen popupclose');
     this.map?.off('zoomend', this.updateBusMarkerSize);
     this.map?.off('moveend', this.updateSelectedPopup);
     this.map?.remove();
@@ -226,7 +235,10 @@ export class MapComponent implements OnInit, OnDestroy {
     }
     setTimeout(() => this.map?.invalidateSize(), 0);
     this.updateRoute(this.journeyMode() ? [] : this.routePoints());
-    this.updateJourneyPattern(this.journeyMode() ? this.journeyPattern() : null);
+    const published = this.publishedJourneyPattern();
+    this.updateJourneyPattern(
+      this.journeyMode() ? published ?? this.journeyPattern() : null, !!published, this.publishedStopRange(),
+    );
     this.updateUserMarker(this.userPoint());
     this.updateBuses(this.buses());
     this.updateFocusedPoint(this.focusedPoint());
@@ -245,7 +257,9 @@ export class MapComponent implements OnInit, OnDestroy {
 
     for (const [key, marker] of this.markers) {
       if (!visibleBusKeys.has(key)) {
-        marker.off('popupopen popupclose');
+        marker.off(
+          this.inlineBusSelection() ? 'popupopen popupclose click' : 'popupopen popupclose',
+        );
         marker.remove();
         this.markers.delete(key);
       }
@@ -261,25 +275,32 @@ export class MapComponent implements OnInit, OnDestroy {
     validBuses.forEach((bus) => {
       const key = this.busKey(bus);
       const position: LatLngExpression = [bus.lat, bus.lng];
-      const popup = this.createBusPopup(bus);
+      const popup = this.inlineBusSelection() ? null : this.createBusPopup(bus);
       const existingMarker = this.markers.get(key);
       const existingCircle = this.accuracyCircles.get(key);
 
       if (existingMarker && existingCircle) {
         existingMarker.setLatLng(position);
-        existingMarker.setPopupContent(popup);
+        if (popup) existingMarker.setPopupContent(popup);
         existingCircle.setLatLng(position);
         if (key === this.selectedBusKey) this.constrainPopup(existingMarker);
         return;
       }
 
-      const marker = L.marker(position, { icon: this.createBusIcon() })
-        .addTo(this.map!)
-        .bindPopup(popup, { autoPan: false })
-        .on('popupopen', () => this.selectBus(key))
-        .on('popupclose', () => {
-          if (this.selectedBusKey === key) this.clearBusSelection(false);
+      const marker = L.marker(position, { icon: this.createBusIcon() }).addTo(this.map!);
+      if (this.inlineBusSelection()) {
+        marker.on('click', () => {
+          if (this.selectedBusKey === key) this.clearBusSelection();
+          else this.selectBus(key);
         });
+      } else if (popup) {
+        marker
+          .bindPopup(popup, { autoPan: false })
+          .on('popupopen', () => this.selectBus(key))
+          .on('popupclose', () => {
+            if (this.selectedBusKey === key) this.clearBusSelection(false);
+          });
+      }
       const circle = L.circle(position, {
         radius: 80,
         color: '#2563eb',
@@ -289,6 +310,7 @@ export class MapComponent implements OnInit, OnDestroy {
       }).addTo(this.map!);
 
       this.markers.set(key, marker);
+      this.updateBusMarkerAccessibility(marker, key);
       this.accuracyCircles.set(key, circle);
     });
 
@@ -307,7 +329,7 @@ export class MapComponent implements OnInit, OnDestroy {
     if (prefix === this.selectedBusKey || !this.markers.has(prefix)) return;
     this.selectBus(prefix, false);
     const marker = this.markers.get(prefix);
-    marker?.openPopup();
+    if (!this.inlineBusSelection()) marker?.openPopup();
     if (marker) this.constrainPopup(marker);
     const bus = this.buses().find((item) => this.busKey(item) === prefix);
     // Reveal only a new explicit selection; GPS refreshes must preserve the viewport.
@@ -321,8 +343,19 @@ export class MapComponent implements OnInit, OnDestroy {
     const marker = this.markers.get(key);
     marker?.setIcon(this.createBusIcon(true));
     marker?.setZIndexOffset(1000);
+    if (marker) this.updateBusMarkerAccessibility(marker, key);
     if (marker) this.constrainPopup(marker);
     if (notify) this.selectedBusChange.emit(key);
+  }
+
+  private updateBusMarkerAccessibility(marker: Marker, key: string) {
+    if (!this.inlineBusSelection()) return;
+    const element = marker.getElement();
+    element?.setAttribute('aria-pressed', String(key === this.selectedBusKey));
+    element?.setAttribute(
+      'aria-label',
+      `Ônibus ${key}${key === this.selectedBusKey ? ' selecionado' : ''}`,
+    );
   }
 
   private createBusPopup(bus: RealTimeBus) {
@@ -523,6 +556,7 @@ export class MapComponent implements OnInit, OnDestroy {
     const marker = this.markers.get(key);
     marker?.setIcon(this.createBusIcon());
     marker?.setZIndexOffset(0);
+    if (marker) this.updateBusMarkerAccessibility(marker, key);
     if (closePopup) marker?.closePopup();
     if (notify && !this.destroyed) this.selectedBusChange.emit(null);
   }
@@ -560,8 +594,18 @@ export class MapComponent implements OnInit, OnDestroy {
     this.fitInitialView();
   }
 
-  private updateJourneyPattern(pattern: JourneyPattern | null) {
+  private updateJourneyPattern(
+    pattern: JourneyPattern | null,
+    published: boolean,
+    range: readonly [number, number] | null,
+  ) {
     if (!this.map || !this.L) return;
+    if (published && pattern && this.drawnPublishedJourney === pattern) {
+      this.journeyStops.forEach((stop) => stop.remove());
+      this.journeyStops = this.drawPublishedStopMarkers(pattern.stops, this.L, this.map, range);
+      return;
+    }
+    this.drawnPublishedJourney = published ? pattern : null;
     this.journeyLine?.remove();
     this.journeyLine = undefined;
     this.journeyStops.forEach((stop) => stop.remove());
@@ -576,21 +620,77 @@ export class MapComponent implements OnInit, OnDestroy {
       }).addTo(this.map);
       this.journeyLine.bringToBack();
     }
-    this.journeyStops = pattern.stops.map((stop) => {
-      const label = this.document.createElement('span');
-      label.textContent = `${stop.pattern_sequence} — ${stop.name}`;
-      return this.L!.circleMarker([stop.lat, stop.lng], {
-        radius: 4,
-        weight: 2,
-        color: '#1447e6',
-        fillColor: '#fff',
-        fillOpacity: 1,
-      })
-        .addTo(this.map!)
-        .bindTooltip(label);
-    });
+    this.journeyStops = published
+      ? this.drawPublishedStopMarkers(pattern.stops, this.L, this.map, range)
+      : pattern.stops.map((stop) => {
+          const marker = this.L!.circleMarker([stop.lat, stop.lng], {
+            radius: 4,
+            weight: 2,
+            color: '#1447e6',
+            fill: true,
+            fillColor: '#fff',
+            fillOpacity: 1,
+          }).addTo(this.map!);
+          const label = this.document.createElement('span');
+          label.textContent = `${stop.pattern_sequence} — ${stop.name}`;
+          return marker.bindTooltip(label);
+        });
     this.journeyNeedsFit = true;
     this.fitJourneyView();
+  }
+
+  private drawPublishedStopMarkers(
+    stops: JourneyPattern['stops'],
+    leaflet: typeof import('leaflet'),
+    map: LeafletMap,
+    range: readonly [number, number] | null,
+  ): Marker[] {
+    const diameter = 26;
+    const groups = new Map<string, { point: [number, number]; circles: HTMLDivElement }>();
+    stops.forEach((stop, index) => {
+      if (range && (stop.pattern_sequence < range[0] || stop.pattern_sequence > range[1])) return;
+      const key = `${stop.lat},${stop.lng}`;
+      let group = groups.get(key);
+      if (!group) {
+        const circles = this.document.createElement('div');
+        circles.style.display = 'flex';
+        group = { point: [stop.lat, stop.lng], circles };
+        groups.set(key, group);
+      }
+
+      const circle = this.document.createElement('span');
+      circle.textContent = String(stop.pattern_sequence);
+      const first = index === 0;
+      const last = index === stops.length - 1;
+      Object.assign(circle.style, {
+        boxSizing: 'border-box',
+        display: 'grid',
+        placeItems: 'center',
+        width: `${diameter}px`,
+        height: `${diameter}px`,
+        border: last ? '2px dashed white' : '2px solid white',
+        borderRadius: '50%',
+        background: last ? '#a94300' : first ? '#4B8501' : '#1447e6',
+        color: 'white',
+        font: '700 12px/1 system-ui, sans-serif',
+        fontVariantNumeric: 'tabular-nums',
+      });
+      group.circles.append(circle);
+    });
+
+    return Array.from(groups.values(), ({ point, circles }) => {
+      // Center coincident occurrences together on their original geographic point.
+      const width = diameter * circles.childElementCount;
+      const icon = leaflet.divIcon({
+        className: 'gtfs-preview-stop',
+        html: circles,
+        iconSize: [width, diameter],
+        iconAnchor: [width / 2, diameter / 2],
+      });
+      return leaflet.marker(point, {
+        icon, pane: 'shadowPane', interactive: false, keyboard: false,
+      }).addTo(map);
+    });
   }
 
   private fitJourneyView() {
@@ -703,7 +803,7 @@ export class MapComponent implements OnInit, OnDestroy {
     Object.assign(visual.style, {
       boxSizing: 'border-box',
       pointerEvents: 'none',
-      background: '#2563eb',
+      background: selected && this.inlineBusSelection() ? '#4B8501' : '#2563eb',
       border: '2px solid white',
       borderRadius: '50%',
       width: `${size}px`,

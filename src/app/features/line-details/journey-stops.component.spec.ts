@@ -471,7 +471,6 @@ describe('JourneyStopsComponent', () => {
         expect(Number(fill?.style.getPropertyValue('z-index'))).toBeLessThan(
           Number(marker?.style.getPropertyValue('z-index')),
         );
-        expect(parseFloat(marker?.style.getPropertyValue('left') ?? '')).toBe(0);
         expect(marker?.style.getPropertyValue('transform')).toBe('translateY(-50%)');
         const stopLayout = rules.find(
           (rule) =>
@@ -496,13 +495,19 @@ describe('JourneyStopsComponent', () => {
         const stopCenter = parseFloat(localGreen?.style.getPropertyValue('--stop-center') ?? '');
         const railAxis = parseFloat(localGreen?.style.getPropertyValue('--rail-axis') ?? '');
         const markerWidth = parseFloat(marker?.style.getPropertyValue('width') ?? '');
+        const markerLeft = parseFloat(marker?.style.getPropertyValue('left') ?? '');
         expect(parseFloat(stopLayout?.style.getPropertyValue('min-height') ?? '')).toBe(
           stopCenter * 2,
         );
-        expect(railAxis).toBe(markerWidth / 2);
-        // The opaque 4 px halo must fit before the text/card begins.
+        expect(
+          parseFloat(stopLayout?.style.getPropertyValue('min-height') ?? ''),
+        ).toBeGreaterThanOrEqual(44);
+        expect(markerWidth).toBe(20);
+        expect(parseFloat(marker?.style.getPropertyValue('height') ?? '')).toBe(markerWidth);
+        expect(markerLeft + markerWidth / 2).toBe(railAxis);
+        // The compact 3 px halo must fit before the text/card begins.
         expect(parseFloat(rowLayout?.style.getPropertyValue('padding-left') ?? '')).toBeGreaterThan(
-          railAxis + markerWidth / 2 + 4,
+          railAxis + markerWidth / 2 + 3,
         );
         expect(
           parseFloat(segmentLayout?.style.getPropertyValue('padding-bottom') ?? ''),
@@ -517,6 +522,12 @@ describe('JourneyStopsComponent', () => {
         expect(root.querySelector('.is-next')?.classList.contains('is-projected-before')).toBe(
           false,
         );
+        expect(root.querySelectorAll('.stop-distance')).toHaveLength(2);
+        for (const distance of root.querySelectorAll('.stop-distance')) {
+          expect(distance.nextElementSibling?.classList.contains('chevron')).toBe(true);
+        }
+        expect(root.textContent).toContain('350 m');
+        expect(root.textContent).toContain('650 m');
       }
     } finally {
       theme.set(previous);

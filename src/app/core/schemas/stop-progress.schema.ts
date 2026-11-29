@@ -3,6 +3,22 @@ import { JourneyInternalIdSchema } from './journey-pattern.schema';
 
 const meters = z.number().finite().nonnegative();
 const fraction = z.number().finite().min(0).max(1);
+// ETA is optional presentation data; malformed ETA must not discard GPS/progress.
+const etaMinutes = meters.nullish().catch(null);
+const etaStatus = z.enum(['available', 'estimated', 'unavailable']).nullish().catch(null);
+const eta = z
+  .object({
+    status: etaStatus,
+    source: z.string().nullish(),
+    reason: z.string().nullish(),
+    reference_stop_code: z.number().int().positive().nullish(),
+    predicted_arrival_at: z.string().datetime({ offset: true }).nullish(),
+    eta_seconds: meters.nullish(),
+    eta_minutes: etaMinutes,
+    observed_at: z.string().datetime({ offset: true }).nullish(),
+  })
+  .nullish()
+  .catch(null);
 const stop = z.object({
   id: JourneyInternalIdSchema,
   gtfs_stop_id: z.string(),
@@ -19,6 +35,9 @@ const upcomingStop = z.object({
   stop_name: z.string().nullable(),
   distance_remaining_m: meters.nullish(),
   progress_fraction: fraction.nullish(),
+  eta_minutes: etaMinutes,
+  eta_status: etaStatus,
+  eta,
 });
 export const UpcomingStopsSchema = z.array(upcomingStop).refine(
   (stops) =>

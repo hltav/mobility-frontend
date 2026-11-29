@@ -1,6 +1,6 @@
 :host {
   --projected-before: #4b8501;
-  --stop-center: 28px;
+  --stop-center: 22px;
   --rail-axis: 12px;
   display: block;
   min-width: 0;
@@ -88,8 +88,8 @@ p {
   padding-left: 40px;
 }
 .stop-dropdown > summary {
-  min-height: 56px;
-  padding: 6px 8px;
+  min-height: 44px;
+  padding: 4px 8px;
   gap: 12px;
 }
 .journey-stop-content {
@@ -98,7 +98,7 @@ p {
 }
 .journey-stop-content small {
   display: block;
-  margin-top: 3px;
+  margin-top: 2px;
 }
 summary:focus-visible,
 .journey-timeline:focus-visible {
@@ -172,7 +172,7 @@ summary:focus-visible,
   background: var(--bg-card);
 }
 .has-vehicle-segment {
-  padding-bottom: 44px;
+  padding-bottom: 24px;
 }
 .journey-timeline .vehicle-segment {
   position: absolute;
@@ -202,9 +202,9 @@ summary:focus-visible,
   position: absolute;
   z-index: 2;
   box-sizing: border-box;
-  left: 0;
-  width: 24px;
-  height: 24px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
   display: grid;
   place-items: center;
   transform: translateY(-50%);
@@ -214,11 +214,11 @@ summary:focus-visible,
   border: 1px solid var(--on-primary);
   border-radius: 50%;
   box-shadow:
-    0 0 0 3px var(--bg-card),
-    0 0 0 4px var(--primary-soft);
+    0 0 0 2px var(--bg-card),
+    0 0 0 3px var(--primary-soft);
 }
 .vehicle-projection app-icon {
-  --icon-size: 15px;
+  --icon-size: 12px;
 }
 .stop-distance {
   margin-left: auto;

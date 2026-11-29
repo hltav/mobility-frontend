@@ -2,6 +2,7 @@ import { Component, input, output } from '@angular/core';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { StopProgressPresentation } from './line-stop-progress';
+import { displayEtaMinutes } from './vehicle-eta-presentation';
 
 @Component({
   selector: 'app-vehicle-telemetry',
@@ -41,8 +42,18 @@ import { StopProgressPresentation } from './line-stop-progress';
       }
     </div>
     <div class="telemetry-metrics">
-      <strong aria-label="Previsão de chegada indisponível" title="Previsão de chegada indisponível"
-        >— min</strong
+      <strong
+        [attr.aria-label]="
+          etaMinutes() === null
+            ? 'Previsão de chegada indisponível'
+            : 'Previsão de chegada: ' + etaLabel(etaMinutes())
+        "
+        [attr.title]="
+          etaMinutes() === null
+            ? 'Previsão de chegada indisponível'
+            : 'Previsão de chegada: ' + etaLabel(etaMinutes())
+        "
+        >{{ etaLabel(etaMinutes()) }}</strong
       >
       @if (distance(); as value) {
         <span
@@ -65,6 +76,8 @@ import { StopProgressPresentation } from './line-stop-progress';
   </div>`,
 })
 export class VehicleTelemetryComponent {
+  readonly etaMinutes = input<number | null>(null);
+  readonly etaLabel = displayEtaMinutes;
   readonly bus = input.required<RealTimeBus>();
   readonly movement = input.required<string>();
   readonly progress = input.required<StopProgressPresentation>();

@@ -4,7 +4,10 @@ import { StopProgressResponseSchema } from '../../core/schemas/stop-progress.sch
 import { OperationalJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
 import { StopProgressService } from '../../core/services/stop-progress.service';
 import { operationalJourneyFixture } from '../../../testing/fixtures/journey-pattern.fixture';
-import { stopProgressFixture } from '../../../testing/fixtures/stop-progress.fixture';
+import {
+  projectedStopProgressFixture,
+  stopProgressFixture,
+} from '../../../testing/fixtures/stop-progress.fixture';
 import { localStopProgressPreviewPairs as productionPairs } from '../../core/services/local-journey-preview.config.prod';
 import { PreviewJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
 import { localRoute971Fixture } from '../../../testing/fixtures/journey-pattern.fixture';
@@ -115,6 +118,84 @@ describe('Selected vehicle stop progress', () => {
     expect(state.vehicles()).toEqual([]);
     expect(state.error()).toBe('contract');
     expect(api.getPreview).not.toHaveBeenCalled();
+  });
+  it('refreshes and clears ETA for the same GPS timestamp while preserving the projection', () => {
+    const raw = projectedStopProgressFixture();
+    const vehicle = raw.data.vehicles[0];
+    const forecastResponse = (minutes: number | null, distance: number) =>
+      StopProgressResponseSchema.parse({
+        data: {
+          ...raw.data,
+          vehicles: [
+            {
+              ...vehicle,
+              remaining_distance_m: distance,
+              upcoming_stops: vehicle.upcoming_stops.map((stop, index) => ({
+                ...stop,
+                distance_remaining_m: index ? stop.distance_remaining_m : distance,
+                eta_minutes: index ? null : minutes,
+                eta_status: index || minutes === null ? 'unavailable' : 'available',
+              })),
+            },
+          ],
+        },
+      });
+    const api = {
+      getOperational: vi
+        .fn()
+        .mockReturnValueOnce(of(forecastResponse(5, 350)))
+        .mockReturnValueOnce(of(forecastResponse(4, 349)))
+        .mockReturnValueOnce(of(forecastResponse(null, 349))),
+      getPreview: vi.fn(),
+    };
+    TestBed.configureTestingModule({
+      providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
+    });
+    const state = TestBed.inject(LineStopProgress);
+    const context = { lineId: 7, pattern: pattern(), source: 'operational' as const };
+    state.load(context, 1);
+    expect(state.vehicles()[0].upcoming_stops?.[0]?.eta_minutes).toBe(5);
+    state.load(context, 2);
+    expect(state.vehicles()[0].upcoming_stops?.[0]).toMatchObject({
+      eta_minutes: 4,
+      distance_remaining_m: 350,
+    });
+    state.load(context, 3);
+    const row = state.vehicles()[0];
+    expect(row.upcoming_stops?.[0]).toMatchObject({ eta_status: 'unavailable', eta_minutes: null });
+    expect(row.progress_fraction).toBe(0.25);
+    expect(row.remaining_distance_m).toBe(350);
+  });
+  it('discards the previous direction and its pending response for a repeated prefix', () => {
+    const outbound = response();
+    const inbound = StopProgressResponseSchema.parse(stopProgressFixture(8));
+    const row = inbound.data.vehicles[0];
+    row.pattern_id = 902;
+    row.sptrans_direction = 2;
+    row.gtfs_direction_id = 1;
+    const previous = new Subject<ReturnType<typeof response>>();
+    const current = new Subject<ReturnType<typeof response>>();
+    const api = {
+      getOperational: vi.fn().mockReturnValueOnce(of(outbound))
+        .mockReturnValueOnce(previous).mockReturnValueOnce(current),
+    };
+    TestBed.configureTestingModule({
+      providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
+    });
+    const state = TestBed.inject(LineStopProgress);
+    const outboundContext = { lineId: 7, pattern: pattern(), source: 'operational' as const };
+    const inboundPattern = { ...pattern(), pattern_id: 902, gtfs_direction_id: 1 as const };
+    state.load(outboundContext, 1);
+    expect(state.vehicles()).toEqual(outbound.data.vehicles);
+    state.load(outboundContext, 2);
+    expect(previous.observed).toBe(true);
+    state.load({ ...outboundContext, lineId: 8, pattern: inboundPattern }, 2);
+    expect(api.getOperational).toHaveBeenLastCalledWith(8);
+    expect(previous.observed).toBe(false);
+    previous.next(outbound);
+    expect(state.vehicles()).toEqual([]);
+    current.next(inbound);
+    expect(selectedStopProgress(state.vehicles(), 8, row.vehicle_prefix, inboundPattern)).toBe(row);
   });
   it('allows only configured local feed/pattern/line pairs and ships no production pairs', () => {
     const api = { getPreview: vi.fn().mockReturnValue(of(response())), getOperational: vi.fn() };

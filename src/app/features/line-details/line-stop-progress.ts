@@ -24,6 +24,7 @@ export class LineStopProgress {
   readonly vehicles = signal<VehicleStopProgress[]>([]);
   readonly error = signal<number | 'contract' | null>(null);
   readonly loading = signal(false);
+  readonly reason = signal<string | null>(null);
   load(context: ProgressContext | null, refresh: number) {
     const key = context
       ? `${context.source}:${context.lineId}:${context.pattern.feed_version_id}:${context.pattern.pattern_id}`
@@ -36,6 +37,7 @@ export class LineStopProgress {
     if (key !== this.contextKey) this.vehicles.set([]);
     this.contextKey = key;
     this.error.set(null);
+    this.reason.set(null);
     this.loading.set(false);
     if (!context) {
       this.vehicles.set([]);
@@ -67,6 +69,7 @@ export class LineStopProgress {
     this.request = request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (result) => {
         if (revision !== this.revision) return;
+        this.reason.set(result.data.reason);
         const previous = this.vehicles();
         this.vehicles.set(
           result.data.vehicles.map((value) => {
@@ -77,11 +80,13 @@ export class LineStopProgress {
                 row.feed_version_id === value.feed_version_id &&
                 row.pattern_id === value.pattern_id,
             );
-            return older?.observed_at &&
-              value.observed_at &&
-              Date.parse(value.observed_at) <= Date.parse(older.observed_at)
-              ? older
-              : value;
+            if (!older?.observed_at || !value.observed_at) return value;
+            const observationDelta = Date.parse(value.observed_at) - Date.parse(older.observed_at);
+            if (observationDelta < 0) return older;
+            if (observationDelta === 0 && value.match_status === older.match_status) {
+              return refreshStopEtas(older, value);
+            }
+            return value;
           }),
         );
         this.loading.set(false);
@@ -94,6 +99,25 @@ export class LineStopProgress {
       },
     });
   }
+}
+
+function refreshStopEtas(previous: VehicleStopProgress, current: VehicleStopProgress) {
+  if (!previous.upcoming_stops?.length) return previous;
+  // Prediction snapshots can change independently of the GPS projection.
+  const forecasts = new Map(current.upcoming_stops?.map((stop) => [stop.stop_sequence, stop]));
+  return {
+    ...previous,
+    upcoming_stops: previous.upcoming_stops.map((stop) => {
+      const candidate = forecasts.get(stop.stop_sequence);
+      const forecast = candidate?.stop_id === stop.stop_id ? candidate : undefined;
+      return {
+        ...stop,
+        eta_minutes: forecast?.eta_minutes,
+        eta_status: forecast?.eta_status,
+        eta: forecast?.eta,
+      };
+    }),
+  };
 }
 
 export function selectedStopProgress(
