@@ -16,14 +16,14 @@ import { BusLine } from '../../core/schemas/bus-line.schema';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
 import { BusLinesService } from '../../core/services/bus-lines.service';
 import { RealtimeService } from '../../core/services/real-time.service';
-import { ThemeSwitcherComponent } from '../../shared/components/theme-switcher/theme-switcher.component';
+import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { MapComponent, MapPoint } from '../../shared/components/map/map.component';
 
 @Component({
   selector: 'app-map-page',
   standalone: true,
-  imports: [FormsModule, MapComponent, ThemeSwitcherComponent, IconComponent],
+  imports: [FormsModule, MapComponent, IconComponent, PageHeaderComponent],
   templateUrl: './map-page.component.html',
   styleUrl: './map-page.component.css',
 })
@@ -38,6 +38,7 @@ export class MapPageComponent implements OnInit {
   readonly lines = signal<BusLine[]>([]);
   readonly selectedLine = signal<BusLine | null>(null);
   readonly buses = signal<RealTimeBus[]>([]);
+  readonly selectedBusPrefix = signal<string | null>(null);
   readonly routePoints = signal<MapPoint[]>([]);
   readonly userPoint = signal<MapPoint | null>(null);
   readonly loadingLines = signal(true);
@@ -71,6 +72,10 @@ export class MapPageComponent implements OnInit {
         (!this.onlyMoving() || bus.status === 'moving') &&
         Number.isFinite(bus.lat) &&
         Number.isFinite(bus.lng) &&
+        bus.lat >= -90 &&
+        bus.lat <= 90 &&
+        bus.lng >= -180 &&
+        bus.lng <= 180 &&
         bus.lat !== 0 &&
         bus.lng !== 0,
     ),
@@ -79,7 +84,16 @@ export class MapPageComponent implements OnInit {
     if (this.loadingLines()) return 'Buscando linhas…';
     const line = this.selectedLine();
     if (!line) return 'Selecione uma linha';
-    return `Linha ${line.code} • ${this.loadingBuses() ? 'Atualizando…' : this.busesError() ? 'Sem atualização' : 'Ao vivo'}`;
+    const prefix = `Linha ${line.code}`;
+    if (this.loadingBuses()) return `${prefix} • Atualizando…`;
+    if (this.busesError()) return `${prefix} • Sem atualização`;
+    const buses = this.visibleBuses();
+    if (!buses.length) return `${prefix} • Nenhum veículo localizado`;
+    const observed = buses.map((bus) => Date.parse(bus.observed_at ?? '')).filter(Number.isFinite);
+    if (!observed.length) return `${prefix} • Horário não informado`;
+    const age = Date.now() - Math.max(...observed);
+    if (age > 120000 || age < -30000) return `${prefix} • Observações desatualizadas`;
+    return `${prefix} • ${buses.length} ${buses.length === 1 ? 'veículo localizado' : 'veículos localizados'}`;
   });
 
   ngOnInit() {
@@ -105,6 +119,8 @@ export class MapPageComponent implements OnInit {
       )
       .subscribe((buses) => {
         this.buses.set(buses);
+        if (!this.visibleBuses().some((bus) => bus.prefix === this.selectedBusPrefix()))
+          this.selectedBusPrefix.set(null);
         this.loadingBuses.set(false);
         this.busesError.set(false);
       });
@@ -145,6 +161,7 @@ export class MapPageComponent implements OnInit {
     this.routePoints.set([]);
     this.routeError.set('');
     this.buses.set([]);
+    this.selectedBusPrefix.set(null);
     this.busesError.set(false);
     this.selectedLine.set(line);
     this.loadingBuses.set(!!line);
@@ -196,6 +213,10 @@ export class MapPageComponent implements OnInit {
       this.loadingBuses.set(true);
       this.lineChanges.next(id);
     }
+  }
+  selectBus(prefix: string | null) {
+    if (prefix !== null && !this.visibleBuses().some((bus) => bus.prefix === prefix)) return;
+    this.selectedBusPrefix.set(prefix);
   }
   useCurrentLocation() {
     this.locationMessage.set('');

@@ -6,12 +6,12 @@ import { NearbyStop, NearbyStopsRequest } from '../../core/schemas/nearby-stop.s
 import { StopsService } from '../../core/services/stops.service';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { MapComponent, MapPoint } from '../../shared/components/map/map.component';
-import { ThemeSwitcherComponent } from '../../shared/components/theme-switcher/theme-switcher.component';
+import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 
 @Component({
   selector: 'app-nearby-stops',
   standalone: true,
-  imports: [RouterLink, IconComponent, MapComponent, ThemeSwitcherComponent],
+  imports: [RouterLink, IconComponent, MapComponent, PageHeaderComponent],
   templateUrl: './nearby-stops.component.html',
   styleUrl: './nearby-stops.component.css',
 })
@@ -135,7 +135,7 @@ export class NearbyStopsComponent implements OnInit {
   }
   distance(meters: number) {
     return meters < 1000
-      ? `${Math.round(meters)}m`
-      : `${(meters / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}km`;
+      ? `${Math.round(meters).toLocaleString('pt-BR')} m`
+      : `${(meters / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} km`;
   }
 }

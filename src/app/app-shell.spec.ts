@@ -4,6 +4,7 @@ import { provideRouter, Router } from '@angular/router';
 import { AppComponent } from './app.component';
 import { authGuard } from './core/guards/auth.guard';
 import { AuthService } from './core/services/auth.service';
+import { ThemeService } from './core/services/theme.service';
 
 @Component({ standalone: true, template: '<p>Página de teste</p>' })
 class Page {}
@@ -22,6 +23,7 @@ describe('Authenticated mobile shell', () => {
           { path: 'register', component: Page },
           { path: 'home', component: Page, canActivate: [authGuard] },
           { path: 'search', component: Page, canActivate: [authGuard] },
+          { path: 'map', component: Page, canActivate: [authGuard] },
           { path: 'favorites', component: Page, canActivate: [authGuard] },
           { path: 'profile', component: Page, canActivate: [authGuard] },
           { path: 'lines/:id', component: Page, canActivate: [authGuard] },
@@ -48,6 +50,20 @@ describe('Authenticated mobile shell', () => {
     }
   });
 
+  it('keeps the OPE-37 map shell and its five navigation destinations', async () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    fixture.detectChanges();
+    await TestBed.inject(Router).navigateByUrl('/map?line=15');
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('.app-shell--map.app-shell--compact')).not.toBeNull();
+    expect(host.querySelector('app-navbar')).toBeNull();
+    expect(host.querySelectorAll('app-bottom-nav')).toHaveLength(1);
+    expect(
+      Array.from(host.querySelectorAll('app-bottom-nav a'), (link) => link.getAttribute('href')),
+    ).toEqual(['/home', '/search', '/map', '/favorites', '/profile']);
+  });
+
   it('uses the dedicated details toolbar instead of the global navigation', async () => {
     const fixture = TestBed.createComponent(AppComponent);
     fixture.detectChanges();
@@ -56,6 +72,34 @@ describe('Authenticated mobile shell', () => {
     expect(fixture.nativeElement.querySelector('.app-shell--details')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('app-navbar')).toBeNull();
     expect(fixture.nativeElement.querySelector('app-bottom-nav')).toBeNull();
+  });
+  it('retains the global theme through navigation without adding redundant shell controls', async () => {
+    const fixture = TestBed.createComponent(AppComponent);
+    const router = TestBed.inject(Router);
+    const theme = TestBed.inject(ThemeService);
+    const previous = theme.theme();
+    for (const preference of ['light', 'dark', 'system'] as const) {
+      theme.set(preference);
+      for (const path of [
+        '/home',
+        '/search',
+        '/map',
+        '/favorites',
+        '/lines/7',
+        '/stops',
+        '/profile',
+        '/login',
+      ]) {
+        await router.navigateByUrl(path);
+        fixture.detectChanges();
+        TestBed.tick();
+        expect(theme.theme()).toBe(preference);
+        expect(localStorage.getItem('mobility-theme')).toBe(preference);
+        expect(document.documentElement.classList.contains('dark')).toBe(theme.isDark());
+        expect(fixture.nativeElement.querySelector('app-navbar app-theme-switcher')).toBeNull();
+      }
+    }
+    theme.set(previous);
   });
 
   it('returns the internal content to the top when navigating between pages', async () => {

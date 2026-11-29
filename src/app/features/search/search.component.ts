@@ -25,14 +25,14 @@ import { NearbyLine } from '../../core/schemas/nearby-response.schema';
 import { BusLinesService } from '../../core/services/bus-lines.service';
 import { FavoritesService } from '../../core/services/favorites.service';
 import { LineCardComponent } from '../../shared/components/line-card/line-card.component';
-import { ThemeSwitcherComponent } from '../../shared/components/theme-switcher/theme-switcher.component';
+import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 import { IconComponent } from '../../shared/components/icon/icon.component';
 import { ToastService } from '../../shared/services/toast.service';
 
 @Component({
   selector: 'app-search',
   standalone: true,
-  imports: [CommonModule, FormsModule, LineCardComponent, ThemeSwitcherComponent, IconComponent],
+  imports: [CommonModule, FormsModule, LineCardComponent, PageHeaderComponent, IconComponent],
   templateUrl: './search.component.html',
   styleUrl: './search.css',
 })
@@ -325,11 +325,17 @@ export class SearchComponent implements OnInit {
       });
   }
 
+  private readonly savedFavoriteIds = new Map<number, number>();
+
   loadFavorites() {
     this.favoritesReady.set(false);
     this.favoritesFailed.set(false);
     this.favoritesService.getFavorites().subscribe({
       next: (favorites) => {
+        this.savedFavoriteIds.clear();
+        for (const favorite of favorites)
+          if (favorite.favorite_id != null)
+            this.savedFavoriteIds.set(favorite.database_id ?? favorite.id, favorite.favorite_id);
         const favSet = new Set(favorites.map((f) => f.database_id ?? f.id));
         this.favorites.set(favSet);
         this.updateFavoritesStatus();
@@ -350,7 +356,31 @@ export class SearchComponent implements OnInit {
   toggleFavorite(line: BusLine) {
     if (!this.favoritesReady() || this.pendingFavorite() !== null) return;
     if (line.isFavorite) {
-      void this.router.navigate(['/favorites']);
+      const favoriteId = this.savedFavoriteIds.get(line.database_id ?? line.id);
+      if (favoriteId == null) {
+        this.toastService.show('Atualize os favoritos para remover esta linha.', 'error');
+        return;
+      }
+      this.pendingFavorite.set(line.id);
+      this.favoritesService
+        .removeFavorite(favoriteId)
+        .pipe(
+          takeUntilDestroyed(this.destroyRef),
+          finalize(() => this.pendingFavorite.set(null)),
+        )
+        .subscribe({
+          next: () => {
+            this.savedFavoriteIds.delete(line.database_id ?? line.id);
+            this.favorites.update((ids) => {
+              const next = new Set(ids);
+              next.delete(line.database_id ?? line.id);
+              return next;
+            });
+            this.updateFavoritesStatus();
+            this.toastService.show(`Linha ${line.code} removida dos favoritos`, 'success');
+          },
+          error: () => this.toastService.show('Erro ao remover favorito', 'error'),
+        });
       return;
     }
 
@@ -363,6 +393,7 @@ export class SearchComponent implements OnInit {
           this.favorites.update((set) => new Set(set).add(line.database_id ?? line.id));
           this.updateFavoritesStatus();
           this.toastService.show(`Linha ${line.code} adicionada aos favoritos`, 'success');
+          this.loadFavorites();
         },
         error: () => this.toastService.show('Erro ao adicionar favorito', 'error'),
       });

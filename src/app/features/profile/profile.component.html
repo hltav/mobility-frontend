@@ -10,7 +10,6 @@
         <h1 id="profile-title">{{ user?.name || 'Seu perfil' }}</h1>
         <p>{{ user?.email || 'E-mail não informado' }}</p>
       </div>
-      <app-theme-switcher />
     </div>
     <dl class="profile-stats">
       <div>
@@ -28,6 +27,27 @@
     </dl>
   </header>
   <div class="profile-body">
+    <section class="profile-theme" #themeSection aria-labelledby="profile-appearance-title">
+      <div class="profile-theme-heading">
+        <h2 id="profile-appearance-title">Aparência do aplicativo</h2>
+        <span>{{
+          theme.theme() === 'light' ? 'Claro' : theme.theme() === 'dark' ? 'Escuro' : 'Sistema'
+        }}</span>
+      </div>
+      <div class="profile-theme-options" role="group" aria-label="Preferência de tema">
+        @for (option of options; track option.value) {
+          <button
+            type="button"
+            [class.is-selected]="theme.theme() === option.value"
+            [attr.aria-pressed]="theme.theme() === option.value"
+            [attr.aria-label]="'Selecionar tema ' + option.description"
+            (click)="theme.set(option.value)"
+          >
+            <app-icon [name]="option.icon" /><strong>{{ option.label }}</strong>
+          </button>
+        }
+      </div>
+    </section>
     <section class="profile-settings" aria-label="Configurações da conta">
       <button type="button" class="profile-menu-item" (click)="preferences(themeSection)">
         <span class="profile-menu-icon"><app-icon name="settings" /></span
@@ -67,35 +87,15 @@
           ><small>FAQ, contato, status</small></span
         ><span class="profile-chevron" aria-hidden="true">›</span>
       </button>
-      <div class="profile-theme" #themeSection>
-        <div class="profile-theme-heading">
-          <h2>TEMA</h2>
-          <span>{{ theme.theme() }}</span>
-        </div>
-        <div class="profile-theme-options" role="group" aria-label="Preferência de tema">
-          @for (option of options; track option.value) {
-            <button
-              type="button"
-              [class.is-selected]="theme.theme() === option.value"
-              [attr.aria-pressed]="theme.theme() === option.value"
-              [attr.aria-label]="'Selecionar tema ' + option.description"
-              (click)="theme.set(option.value)"
-            >
-              <app-icon [name]="option.icon" /><strong>{{ option.label }}</strong
-              ><small>{{ option.description }}</small>
-            </button>
-          }
-        </div>
-      </div>
     </section>
-    <aside class="profile-future" aria-labelledby="future-title">
-      <h2 id="future-title"><app-icon name="info" /> Propostas futuras</h2>
+    <details class="profile-future">
+      <summary><app-icon name="info" /> Propostas futuras</summary>
       <ul>
         <li>Atualização dos dados do perfil.</li>
         <li>Previsões de chegada dos ônibus nas paradas.</li>
         <li>Rotas combinando diferentes meios de transporte.</li>
       </ul>
-    </aside>
+    </details>
     @if (pwa.installAvailable()) {
       <button type="button" class="profile-install" (click)="pwa.install()">
         <app-icon name="monitor" /> Instalar Mobility

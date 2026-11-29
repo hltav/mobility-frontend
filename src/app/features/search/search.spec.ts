@@ -16,7 +16,7 @@ describe('SearchComponent journey entry', () => {
     findTripLinesSafe: vi.fn(),
     reverseGeocode: vi.fn(),
   };
-  const favorites = { getFavorites: vi.fn(), addFavorite: vi.fn() };
+  const favorites = { getFavorites: vi.fn(), addFavorite: vi.fn(), removeFavorite: vi.fn() };
   const line: BusLine = {
     id: 100,
     database_id: 7,
@@ -32,6 +32,7 @@ describe('SearchComponent journey entry', () => {
     vi.clearAllMocks();
     favorites.getFavorites.mockReturnValue(of([]));
     favorites.addFavorite.mockReturnValue(of({}));
+    favorites.removeFavorite.mockReturnValue(of({}));
     busLines.getAll.mockReturnValue(of([]));
     busLines.findNearby.mockReturnValue(of({ origin: null, lines: [] }));
     busLines.findNearbySafe.mockReturnValue(of({ origin: null, lines: [] }));
@@ -62,18 +63,101 @@ describe('SearchComponent journey entry', () => {
     expect(busLines.getAll).toHaveBeenCalledWith({ per_page: 50 });
     expect(busLines.findTripLinesSafe).not.toHaveBeenCalled();
   });
+  it('integrates the search and filters into the shared header without a theme selector', () => {
+    const fixture = render();
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('app-page-header #search-title')?.textContent).toBe('Buscar linhas');
+    expect(host.querySelector('app-page-header [role="search"] #line-search')).not.toBeNull();
+    expect(host.querySelector('app-theme-switcher')).toBeNull();
+    expect(host.querySelector('.theme-action')).toBeNull();
+    expect(host.querySelector('.page-actions')?.matches(':empty')).toBe(true);
+    host.querySelector<HTMLButtonElement>('.filters-toggle')?.click();
+    fixture.detectChanges();
+    expect(host.querySelector('app-page-header #search-origin')).not.toBeNull();
+    expect(host.querySelector('app-page-header #search-destination')).not.toBeNull();
+    expect(host.querySelector('.filters-toggle')?.getAttribute('aria-expanded')).toBe('true');
+  });
   it('renders all results as compact cards and opens details using the database ID', () => {
     busLines.getAll.mockReturnValue(
       of([line, ...[2, 3, 4].map((id) => ({ ...line, id, code: String(id) }))]),
     );
     const fixture = render();
     expect(fixture.nativeElement.querySelectorAll('.compact-line')).toHaveLength(4);
+    expect(
+      fixture.nativeElement.querySelectorAll(
+        '.compact-line.home-feed.feed-translucent .feed-status',
+      ),
+    ).toHaveLength(4);
+    expect(fixture.nativeElement.querySelector('.compact-line-number').textContent).toBe(line.code);
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     fixture.nativeElement.querySelector('.compact-details').click();
     expect(navigate).toHaveBeenCalledWith(['/lines', 7]);
   });
-  it('updates the compact favorite state and opens favorites for an already saved line', () => {
+  it('shows the compact real destination and result count without additional requests', () => {
     busLines.getAll.mockReturnValue(of([line]));
+    const fixture = render();
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('app-page-header .page-header-plain')).not.toBeNull();
+    expect(host.querySelector('.search-result-count')?.textContent?.trim()).toBe(
+      '1 linha encontrada',
+    );
+    expect(host.querySelector('.feed-destination')?.textContent).toBe(line.destination);
+    expect(host.querySelector('.compact-details')?.getAttribute('title')).toBe(
+      `${line.name} · ${line.origin} → ${line.destination}`,
+    );
+    expect(host.querySelector('.feed-summary')?.textContent?.trim()).toBe('Sem previsão');
+    expect(host.textContent).not.toMatch(/\d+\s*min\b|Frequência não informada/);
+    const chips = host.querySelectorAll<HTMLButtonElement>('.search-chips button');
+    expect(chips[0].getAttribute('aria-pressed')).toBe('true');
+    expect(chips[1].disabled).toBe(true);
+    expect(busLines.getAll).toHaveBeenCalledOnce();
+    expect(favorites.getFavorites).toHaveBeenCalledOnce();
+  });
+
+  it('clears a typed filter through the existing query action and restores real results', () => {
+    busLines.getAll.mockReturnValue(of([line]));
+    const fixture = render();
+    const component = fixture.componentInstance;
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('.search-clear')).toBeNull();
+    component.query.set('inexistente');
+    fixture.detectChanges();
+    expect(host.querySelector('.search-result-count')?.textContent).toContain(
+      '0 linhas encontradas',
+    );
+    expect(host.querySelector('app-line-card')).toBeNull();
+    const clear = host.querySelector<HTMLButtonElement>('[aria-label="Limpar busca"]');
+    expect(clear?.type).toBe('button');
+    clear?.click();
+    fixture.detectChanges();
+    expect(component.query()).toBe('');
+    expect(host.querySelector('.search-clear')).toBeNull();
+    expect(host.querySelector('.search-result-count')?.textContent).toContain('1 linha encontrada');
+    expect(host.querySelector('.compact-line-number')?.textContent).toBe(line.code);
+    expect(busLines.getAll).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a pending catalog distinct from zero results in the compact layout', () => {
+    const response = new Subject<BusLine[]>();
+    busLines.getAll.mockReturnValue(response);
+    const fixture = render();
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('.search-results')?.getAttribute('aria-busy')).toBe('true');
+    expect(host.querySelector('.search-result-count')).toBeNull();
+    expect(host.querySelector('app-line-card')).toBeNull();
+    response.next([line]);
+    response.complete();
+    fixture.detectChanges();
+    expect(host.querySelector('.search-results')?.getAttribute('aria-busy')).toBe('false');
+    expect(host.querySelector('.search-result-count')?.textContent).toContain('1 linha encontrada');
+    expect(busLines.getAll).toHaveBeenCalledOnce();
+  });
+
+  it('adds and removes the real favorite ID without navigating from the heart', () => {
+    busLines.getAll.mockReturnValue(of([line]));
+    favorites.getFavorites
+      .mockReturnValueOnce(of([]))
+      .mockReturnValueOnce(of([{ ...line, favorite_id: 91 }]));
     const fixture = render();
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
     fixture.nativeElement.querySelector('.compact-favorite').click();
@@ -83,7 +167,12 @@ describe('SearchComponent journey entry', () => {
       fixture.nativeElement.querySelector('.compact-favorite').getAttribute('aria-pressed'),
     ).toBe('true');
     fixture.nativeElement.querySelector('.compact-favorite').click();
-    expect(navigate).toHaveBeenCalledWith(['/favorites']);
+    expect(favorites.removeFavorite).toHaveBeenCalledExactlyOnceWith(91);
+    expect(navigate).not.toHaveBeenCalled();
+    fixture.detectChanges();
+    expect(
+      fixture.nativeElement.querySelector('.compact-favorite').getAttribute('aria-pressed'),
+    ).toBe('false');
     expect(favorites.addFavorite).toHaveBeenCalledTimes(1);
   });
   it('disables favorite changes while their initial state is loading', () => {
@@ -99,6 +188,21 @@ describe('SearchComponent journey entry', () => {
       fixture.nativeElement.querySelector('.compact-favorite').getAttribute('aria-pressed'),
     ).toBe('true');
   });
+  it('preserves a saved line when removal fails and never opens details from its heart', () => {
+    busLines.getAll.mockReturnValue(of([line]));
+    favorites.getFavorites.mockReturnValue(of([{ ...line, favorite_id: 91 }]));
+    favorites.removeFavorite.mockReturnValue(throwError(() => new Error('offline')));
+    const fixture = render();
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+    fixture.nativeElement.querySelector('.compact-favorite').click();
+    fixture.detectChanges();
+    expect(favorites.removeFavorite).toHaveBeenCalledExactlyOnceWith(91);
+    expect(fixture.componentInstance.filteredLines()[0]?.isFavorite).toBe(true);
+    expect(
+      fixture.nativeElement.querySelector('.compact-favorite').getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(navigate).not.toHaveBeenCalled();
+  });
   it('does not navigate to details using a SPTrans-only identifier', () => {
     busLines.getAll.mockReturnValue(of([{ ...line, database_id: null }]));
     const fixture = render();
@@ -107,12 +211,15 @@ describe('SearchComponent journey entry', () => {
     expect(navigate).not.toHaveBeenCalled();
   });
   it('filters by code, name, origin and destination without showing unrelated results', () => {
+    const matchingLine = { ...line, name: 'Expresso Lapa', origin: 'Terminal Oeste' };
     busLines.getAll.mockReturnValue(
       of([
-        line,
+        matchingLine,
         {
           ...line,
           id: 2,
+          database_id: 8,
+          sptrans_id: 2,
           code: '15',
           name: 'Sé',
           origin: 'Praça da Sé',
@@ -121,11 +228,21 @@ describe('SearchComponent journey entry', () => {
       ]),
     );
     const fixture = render();
-    for (const term of ['8000', 'lapa', 'centro']) {
+    for (const term of ['8000', 'expresso lapa', 'terminal oeste', 'centro']) {
       fixture.componentInstance.query.set(term);
       fixture.detectChanges();
       expect(fixture.nativeElement.querySelectorAll('.compact-line')).toHaveLength(1);
-      expect(fixture.nativeElement.querySelector('.compact-name').textContent).toContain('Lapa');
+      expect(fixture.componentInstance.filteredLines()).toEqual([matchingLine]);
+      const card: HTMLElement = fixture.nativeElement.querySelector('.compact-line');
+      expect(card.querySelector('.compact-line-number')?.textContent).toBe(matchingLine.code);
+      expect(card.querySelector('.feed-summary')?.textContent?.trim()).toBe('Sem previsão');
+      expect(card.querySelector('.compact-details')?.getAttribute('title')).toBe(
+        `${matchingLine.name} · ${matchingLine.origin} → ${matchingLine.destination}`,
+      );
+      expect(card.querySelector('.compact-details')?.getAttribute('aria-label')).toBe(
+        `Ver detalhes da linha ${matchingLine.code}, ${matchingLine.name}. Sem previsão`,
+      );
+      expect(card.textContent).not.toContain('Sé');
     }
     fixture.componentInstance.query.set('inexistente');
     fixture.detectChanges();

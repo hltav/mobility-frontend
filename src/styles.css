@@ -20,6 +20,7 @@
   html,
   body {
     scrollbar-width: none;
+    -ms-overflow-style: none;
   }
   html::-webkit-scrollbar,
   body::-webkit-scrollbar {
@@ -792,4 +793,13 @@ app-search app-line-card:nth-of-type(2) .compact-code {
 .app-shell--stops .app-content {
   max-width: none;
   padding: 0;
+}
+
+/* Match the desktop shell specificity; keep its existing overflow and focus behavior. */
+app-root .app-shell .app-content {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+app-root .app-shell .app-content::-webkit-scrollbar {
+  display: none;
 }
