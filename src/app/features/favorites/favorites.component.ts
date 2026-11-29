@@ -5,13 +5,14 @@ import { finalize } from 'rxjs';
 import { BusLine } from '../../core/schemas/bus-line.schema';
 import { FavoritesService } from '../../core/services/favorites.service';
 import { IconComponent } from '../../shared/components/icon/icon.component';
-import { ThemeSwitcherComponent } from '../../shared/components/theme-switcher/theme-switcher.component';
+import { LineCardComponent } from '../../shared/components/line-card/line-card.component';
+import { PageHeaderComponent } from '../../shared/components/page-header/page-header.component';
 import { ToastService } from '../../shared/services/toast.service';
 
 @Component({
   selector: 'app-favorites',
   standalone: true,
-  imports: [RouterLink, IconComponent, ThemeSwitcherComponent],
+  imports: [RouterLink, IconComponent, PageHeaderComponent, LineCardComponent],
   templateUrl: './favorites.html',
   styleUrl: './favorites.css',
 })
@@ -73,6 +74,11 @@ export class FavoritesComponent implements OnInit {
   }
 
   viewDetails(line: BusLine) {
-    void this.router.navigate(['/lines', line.database_id ?? line.id]);
+    if (line.database_id != null) void this.router.navigate(['/lines', line.database_id]);
+    else
+      this.toast.show(
+        'Os detalhes desta linha ainda não estão disponíveis no cadastro local.',
+        'info',
+      );
   }
 }

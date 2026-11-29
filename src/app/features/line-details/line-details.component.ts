@@ -6,13 +6,15 @@ import {
   OnDestroy,
   OnInit,
   computed,
+  effect,
+  untracked,
   inject,
   signal,
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, ActivatedRoute } from '@angular/router';
-import { EMPTY, Subscription, catchError, finalize, forkJoin, interval, of, switchMap } from 'rxjs';
+import { EMPTY, Subscription, catchError, filter, finalize, firstValueFrom, interval, of, switchMap, takeUntil } from 'rxjs';
 import { BusLine } from '../../core/schemas/bus-line.schema';
 import { LineStop } from '../../core/schemas/bus-line-service.schema';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
@@ -22,13 +24,31 @@ import { ThemeService } from '../../core/services/theme.service';
 import { RealtimeService } from '../../core/services/real-time.service';
 import { MapComponent, MapPoint } from '../../shared/components/map/map.component';
 import { IconComponent } from '../../shared/components/icon/icon.component';
-import { ThemeSwitcherComponent } from '../../shared/components/theme-switcher/theme-switcher.component';
 import { ToastService } from '../../shared/services/toast.service';
+import { VehicleTelemetryComponent } from './vehicle-telemetry.component';
+import { vehicleEtaMinutes } from './vehicle-eta-presentation';
+import { displayStopDistance } from './journey-stop-presentation';
+import { JourneyStopsComponent } from './journey-stops.component';
+import { StopGpsFix } from './journey-stop-reference';
+import { LineJourneyPatterns } from './line-journey-patterns';
+import {
+  LineStopProgress,
+  selectedStopProgress,
+  stopProgressPresentation,
+} from './line-stop-progress';
+
+interface OppositeDirection {
+  id: number;
+  code: string;
+  sptransId: number;
+  direction: 1 | 2;
+}
 
 @Component({
   selector: 'app-line-details',
   standalone: true,
-  imports: [MapComponent, IconComponent, ThemeSwitcherComponent],
+  imports: [MapComponent, IconComponent, JourneyStopsComponent, VehicleTelemetryComponent],
+  providers: [LineJourneyPatterns, LineStopProgress],
   templateUrl: './line-details.component.html',
   styleUrls: ['./line-details.css', './line-details-light.css'],
 })
@@ -43,12 +63,62 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
   private readonly document = inject(DOCUMENT);
   private readonly mapCard = viewChild<ElementRef<HTMLElement>>('mapCard');
   private pollingSubscription?: Subscription;
-  private pathSubscription?: Subscription;
+  private lineSubscription?: Subscription;
+  private initialBusesSubscription?: Subscription;
+  private lineRevision = 0;
+  private busesRevision = 0;
 
   readonly theme = inject(ThemeService);
   readonly line = signal<BusLine | null>(null);
+  readonly journeys = inject(LineJourneyPatterns);
+  readonly stopProgress = inject(LineStopProgress);
+  readonly previewPattern = computed(() => {
+    const pattern = this.journeys.selected();
+    return pattern?.official ? pattern : null;
+  });
+  private readonly loadedLineId = signal<number | null>(null);
+  readonly popupLine = computed(() => {
+    const line = this.line();
+    const id = this.loadedLineId();
+    if (!line || id === null || !Number.isInteger(id) || id <= 0) return null;
+    if (line.database_id != null && line.database_id !== id) return null;
+    // The successful /lines/{id} request identifies the line even if its DTO omits id.
+    return { ...line, database_id: id };
+  });
+  private readonly oppositeDirection = computed<OppositeDirection | null>(() => {
+    const line = this.popupLine();
+    const identity = this.journeys.lineIdentity();
+    if (
+      !line || line.circular || !identity ||
+      line.database_id !== identity.id || line.code !== identity.code ||
+      !Number.isSafeInteger(identity.sptrans_line_id) || identity.sptrans_line_id <= 0 ||
+      (line.sptrans_id != null && line.sptrans_id !== identity.sptrans_line_id) ||
+      (line.direction != null && line.direction !== identity.sptrans_direction)
+    ) return null;
+    const currentDirection = identity.sptrans_direction;
+    if (currentDirection !== 1 && currentDirection !== 2) return null;
+
+    return {
+      id: identity.id,
+      code: identity.code,
+      sptransId: identity.sptrans_line_id,
+      direction: currentDirection === 1 ? 2 : 1,
+    };
+  }, {
+    equal: (previous, current) => previous?.id === current?.id &&
+      previous?.code === current?.code && previous?.sptransId === current?.sptransId &&
+      previous?.direction === current?.direction,
+  });
+  private readonly directionResolution = signal<{ source: OppositeDirection; id: number } | null>(null);
+  readonly canSwitchDirection = computed(() => this.oppositeDirection() !== null);
+  readonly switchingDirection = signal(false);
   readonly buses = signal<RealTimeBus[]>([]);
+  readonly selectedBusPrefix = signal<string | null>(null);
+  readonly selectedBus = computed(
+    () => this.validBuses().find((bus) => bus.prefix === this.selectedBusPrefix()) ?? null,
+  );
   readonly userLocation = signal<MapPoint | null>(null);
+  readonly stopGpsFix = signal<StopGpsFix | null>(null);
   readonly routePoints = signal<MapPoint[]>([]);
   readonly stopsOutbound = signal<LineStop[]>([]);
   readonly stopsInbound = signal<LineStop[]>([]);
@@ -72,7 +142,14 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
   readonly validBuses = computed(() =>
     this.buses().filter(
       (bus) =>
-        Number.isFinite(bus.lat) && Number.isFinite(bus.lng) && bus.lat !== 0 && bus.lng !== 0,
+        Number.isFinite(bus.lat) &&
+        Number.isFinite(bus.lng) &&
+        bus.lat >= -90 &&
+        bus.lat <= 90 &&
+        bus.lng >= -180 &&
+        bus.lng <= 180 &&
+        bus.lat !== 0 &&
+        bus.lng !== 0,
     ),
   );
   readonly lastQueryLabel = computed(
@@ -81,27 +158,182 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       'Pendente',
   );
 
-  ngOnInit() {
-    const id = Number(this.route.snapshot.paramMap.get('id'));
-    if (!Number.isInteger(id) || id <= 0) {
-      this.lineError.set('Linha não encontrada.');
-      this.isLoading.set(false);
-      return;
+  readonly headerUpdateLabel = computed(() => {
+    if (this.busesError()) return 'Atualização indisponível';
+    if (this.isLoadingBuses()) return 'Consultando posições…';
+    const updated = this.lastUpdated();
+    return updated && Number.isFinite(updated.getTime())
+      ? `Última consulta ${this.lastQueryLabel()}`
+      : 'Atualização indisponível';
+  });
+
+  readonly selectedProgress = computed(() => {
+    const line = this.popupLine();
+    const pattern = this.previewPattern();
+    const progress = selectedStopProgress(
+      this.stopProgress.vehicles(),
+      line?.database_id ?? null,
+      this.selectedBus()?.prefix ?? null,
+      pattern,
+    );
+    if (
+      !progress ||
+      (line?.sptrans_id != null && progress.sptrans_line_id !== line.sptrans_id) ||
+      (line?.direction != null &&
+        progress.sptrans_direction != null &&
+        progress.sptrans_direction !== line.direction) ||
+      (progress.gtfs_direction_id != null && progress.gtfs_direction_id !== pattern?.gtfs_direction_id)
+    ) {
+      return null;
     }
-    this.loadLineDetails(id);
-    this.loadRouteStops(id);
-    this.startPolling(id);
+    return progress;
+  });
+  readonly staticJourneyPattern = computed(() => {
+    const pattern = this.previewPattern();
+    return pattern?.geometry_status === 'valid' && pattern.geometry ? pattern : null;
+  });
+
+  readonly timelineProgress = computed(() => {
+    const pattern = this.staticJourneyPattern();
+    const progress = this.selectedProgress();
+    return pattern && progress?.match_status === 'matched' &&
+      (progress.gtfs_direction_id ?? null) === pattern.gtfs_direction_id
+      ? progress
+      : null;
+  });
+
+  readonly mapJourneyPattern = computed(() => {
+    const pattern = this.staticJourneyPattern();
+    // timelineProgress already checks the selected vehicle, line and GTFS direction.
+    const progress = this.timelineProgress();
+    if (
+      !pattern ||
+      !progress?.observed_at ||
+      progress.feed_version_id !== pattern.feed_version_id ||
+      progress.pattern_id !== pattern.pattern_id
+    ) {
+      return null;
+    }
+    const age = this.referenceTime() - Date.parse(progress.observed_at);
+    return age >= -30000 && age <= 120000 ? pattern : null;
+  });
+
+  readonly progressPresentation = computed(() =>
+    stopProgressPresentation(this.selectedProgress(), this.previewPattern(), this.referenceTime()),
+  );
+
+  readonly telemetryDistance = computed(() =>
+    this.progressPresentation().distance
+      ? displayStopDistance(this.selectedProgress()?.remaining_distance_m)
+      : null,
+  );
+
+  etaForBus(prefix: string) {
+    const progress = this.selectedProgress();
+    return vehicleEtaMinutes(
+      progress ? [progress] : [],
+      this.popupLine()?.database_id ?? null,
+      prefix,
+      this.previewPattern(),
+      this.referenceTime(),
+    );
+  }
+
+  readonly popupProgress = computed(() => {
+    const row = this.selectedProgress();
+    const pattern = this.previewPattern();
+    const lineId = this.popupLine()?.database_id;
+    if (!row || !pattern || lineId == null || !row.vehicle_prefix) return null;
+    return {
+      lineId,
+      vehiclePrefix: row.vehicle_prefix,
+      feedVersionId: pattern.feed_version_id,
+      patternId: pattern.pattern_id,
+      label: this.progressPresentation().label,
+      distance: this.progressPresentation().distance,
+      direction: this.progressPresentation().direction,
+    };
+  });
+
+  constructor() {
+    effect(() => {
+      const lineId = this.popupLine()?.database_id;
+      const pattern = this.previewPattern();
+      const selected = this.selectedBus();
+      const refresh = this.lastUpdated()?.getTime() ?? 0;
+      untracked(() =>
+        this.stopProgress.load(
+          lineId != null && pattern && selected
+            ? { lineId, pattern, source: 'operational' }
+            : null,
+          refresh,
+        ),
+      );
+    });
+  }
+
+  ngOnInit() {
+    (this.route.paramMap ?? of(this.route.snapshot.paramMap))
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((params) => {
+        const id = Number(params.get('id'));
+        this.pollingSubscription?.unsubscribe();
+        this.directionResolution.set(null);
+        this.selectedBusPrefix.set(null);
+        if (!Number.isSafeInteger(id) || id <= 0) {
+          this.journeys.clear();
+          this.lineError.set('Linha não encontrada.');
+          this.isLoading.set(false);
+          return;
+        }
+        this.line.set(null);
+        this.buses.set([]);
+        this.loadLineDetails(id);
+        this.journeys.load(id);
+        this.startPolling(id);
+      });
   }
 
   ngOnDestroy() {
+    ++this.lineRevision;
+    ++this.busesRevision;
     this.pollingSubscription?.unsubscribe();
-    this.pathSubscription?.unsubscribe();
+    this.lineSubscription?.unsubscribe();
+    this.initialBusesSubscription?.unsubscribe();
+  }
+
+  async switchDirection() {
+    const source = this.oppositeDirection();
+    if (!source || this.switchingDirection()) return;
+
+    this.switchingDirection.set(true);
+    try {
+      const cached = this.directionResolution();
+      const routeChanges = this.route.paramMap ?? EMPTY;
+      const id = cached?.source === source
+        ? cached.id
+        : await firstValueFrom(this.busLinesService.resolveLineDirection(source, source.direction).pipe(
+            takeUntil(routeChanges.pipe(filter((params) => Number(params.get('id')) !== source.id))),
+            takeUntilDestroyed(this.destroyRef),
+          ), { defaultValue: null });
+      if (id === null || this.oppositeDirection() !== source) return;
+
+      this.directionResolution.set({ source, id });
+      await this.router.navigate(['/lines', id]);
+    } catch {
+      // The current operational line remains selected after a failed lookup or navigation.
+    } finally {
+      this.switchingDirection.set(false);
+    }
   }
 
   loadLineDetails(id: number) {
+    const revision = ++this.lineRevision;
+    this.lineSubscription?.unsubscribe();
+    this.loadedLineId.set(null);
     this.isLoading.set(true);
     this.lineError.set('');
-    this.busLinesService
+    this.lineSubscription = this.busLinesService
       .getById(id)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
@@ -109,6 +341,8 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       )
       .subscribe({
         next: (line) => {
+          if (revision !== this.lineRevision) return;
+          this.loadedLineId.set(id);
           this.line.set(line);
           this.loadFavoriteStatus(line);
         },
@@ -117,11 +351,13 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
   }
 
   loadFavoriteStatus(line: BusLine) {
+    const revision = this.lineRevision;
     this.favoritesService
       .getFavorites()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (favorites) => {
+          if (revision !== this.lineRevision) return;
           this.line.set({
             ...line,
             isFavorite: favorites.some(
@@ -153,83 +389,45 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
   }
 
   loadBuses(lineId: number) {
+    const revision = ++this.busesRevision;
+    this.initialBusesSubscription?.unsubscribe();
     this.isLoadingBuses.set(true);
-    this.realtimeService
+    this.initialBusesSubscription = this.realtimeService
       .getBuses(lineId)
       .pipe(
         takeUntilDestroyed(this.destroyRef),
         finalize(() => this.isLoadingBuses.set(false)),
       )
       .subscribe({
-        next: (buses) => this.updateBuses(buses),
+        next: (buses) => {
+          if (revision === this.busesRevision) this.updateBuses(buses);
+        },
         error: () => this.busesError.set(true),
       });
   }
 
   private updateBuses(buses: RealTimeBus[]) {
     this.buses.set(buses);
+    if (!this.selectedBus()) this.selectedBusPrefix.set(null);
     this.referenceTime.set(Date.now());
     this.lastUpdated.set(new Date(this.referenceTime()));
     this.busesError.set(false);
     this.isLoadingBuses.set(false);
   }
 
-  loadRouteStops(lineId: number) {
-    this.loadRouteStopsByDirection(lineId);
+  selectBus(prefix: string | null) {
+    if (prefix !== null && !this.validBuses().some((bus) => bus.prefix === prefix)) return;
+    this.selectedBusPrefix.set(prefix);
   }
 
-  loadRouteStopsByDirection(lineId: number) {
-    this.isLoadingStops.set(true);
-    this.stopsError.set(false);
-    forkJoin({
-      outbound: this.busLinesService.getStops(lineId, 1).pipe(
-        catchError(() => {
-          this.stopsError.set(true);
-          return of([]);
-        }),
-      ),
-      inbound: this.busLinesService.getStops(lineId, 2).pipe(
-        catchError(() => {
-          this.stopsError.set(true);
-          return of([]);
-        }),
-      ),
-    })
-      .pipe(
-        takeUntilDestroyed(this.destroyRef),
-        finalize(() => this.isLoadingStops.set(false)),
-      )
-      .subscribe(({ outbound, inbound }) => {
-        this.stopsOutbound.set(outbound);
-        this.stopsInbound.set(inbound);
-        this.switchDirection(
-          this.line()?.direction === 2 && inbound.length
-            ? 2
-            : outbound.length
-              ? 1
-              : inbound.length
-                ? 2
-                : 1,
-        );
-      });
+  toggleBus(prefix: string) {
+    this.selectBus(this.selectedBusPrefix() === prefix ? null : prefix);
   }
 
-  switchDirection(direction: 1 | 2) {
-    this.currentDirection.set(direction);
-    this.selectedStop.set(null);
-    this.pathSubscription?.unsubscribe();
-    const points = this.currentStops().map((stop) => ({ lat: stop.lat, lng: stop.lng }));
-    this.routePoints.set(points);
-    if (points.length < 2) return;
-    this.pathSubscription = this.busLinesService
-      .getRoutePath(points)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: (path) => this.routePoints.set(path),
-        error: () => {
-          /* Keep the stop coordinates visible when routing is unavailable. */
-        },
-      });
+  vehicleState(bus: RealTimeBus) {
+    if (bus.speed_kmh != null) return bus.speed_kmh > 0 ? 'Em movimento' : 'Parado';
+    // The legacy schema defaults absent status to moving; do not present that as telemetry.
+    return bus.status === 'stopped' ? 'Parado' : 'Localizado';
   }
 
   requestUserLocation() {
@@ -239,8 +437,14 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
     }
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        if (!this.destroyRef.destroyed)
-          this.userLocation.set({ lat: position.coords.latitude, lng: position.coords.longitude });
+        if (this.destroyRef.destroyed) return;
+        this.userLocation.set({ lat: position.coords.latitude, lng: position.coords.longitude });
+        this.stopGpsFix.set({
+          lat: position.coords.latitude,
+          lng: position.coords.longitude,
+          accuracy: position.coords.accuracy,
+          timestamp: position.timestamp,
+        });
       },
       () => {
         if (!this.destroyRef.destroyed)

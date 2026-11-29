@@ -1,8 +1,20 @@
+import { environment } from '../environments/environment';
 import { Routes } from '@angular/router';
 import { authGuard } from './core/guards/auth.guard';
 import { guestGuard } from './core/guards/guest.guard';
 
+const maintenanceRoutes: Routes = !environment.production && environment.gtfsPreviewEnabled
+  ? [{
+      path: 'profile/maintenance',
+      title: 'Manutenção e desenvolvimento — Open Transit',
+      loadComponent: () =>
+        import('./features/profile/maintenance.component').then((m) => m.MaintenanceComponent),
+      canActivate: [authGuard],
+    }]
+  : [];
+
 export const routes: Routes = [
+  ...maintenanceRoutes,
   {
     path: 'stops',
     title: 'Paradas próximas — Mobility',

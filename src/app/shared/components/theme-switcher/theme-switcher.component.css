@@ -1,0 +1,69 @@
+.compact-theme {
+  display: flex;
+  align-items: center;
+}
+.theme-action,
+.theme-preferences > summary {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.theme-action::before {
+  position: absolute;
+  inset: 7px;
+  content: '';
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.theme-action app-icon {
+  width: 14px;
+  height: 14px;
+}
+.theme-preferences {
+  position: relative;
+}
+.theme-preferences > summary {
+  list-style: none;
+  font-size: 20px;
+}
+.theme-preferences > summary::-webkit-details-marker {
+  display: none;
+}
+.theme-choices {
+  position: absolute;
+  z-index: 1200;
+  top: 100%;
+  right: 0;
+  display: grid;
+  width: min(220px, calc(100vw - 48px));
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
+}
+.theme-choices button {
+  min-height: 44px;
+  padding: 6px 10px;
+  text-align: left;
+  font-size: 12px;
+  border-radius: 8px;
+  color: var(--text-main);
+}
+.theme-choices button[aria-pressed='true'] {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.theme-action:focus-visible,
+.theme-preferences > summary:focus-visible,
+.theme-choices button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}

@@ -116,3 +116,17 @@ export const LineStopSchema = z
 export const LineStopsResponseSchema = z.object({
   stops: z.array(LineStopSchema),
 });
+
+// The stops endpoint also resolves operational identity. Its stop list is not used here.
+export const LineDirectionResolutionSchema = z.object({
+  data: z.object({
+    status: z.enum(['legacy_unordered', 'direction_unavailable']),
+    line: z.object({
+      id: z.number().int().positive(),
+      code: z.string(),
+      resolved_line_id: z.number().int().positive().nullable(),
+      sptrans_id: z.number().int().positive().nullable(),
+      direction: z.union([z.literal(1), z.literal(2)]),
+    }),
+  }),
+});

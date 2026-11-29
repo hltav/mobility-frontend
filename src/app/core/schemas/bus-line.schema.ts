@@ -18,6 +18,8 @@ export const BusLineSchema = z.object({
     .optional(),
   origin: z.string(),
   destination: z.string(),
+  expected_destination: z.string().nullish(),
+  circular: z.boolean().nullish(),
   origin_lat: z.number().nullable().optional(),
   origin_lng: z.number().nullable().optional(),
   variants: z.array(LineVariantSchema).nullable().optional(),

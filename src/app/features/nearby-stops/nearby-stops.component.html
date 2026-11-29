@@ -1,25 +1,29 @@
 <section class="nearby-page" aria-labelledby="nearby-title">
-  <header class="nearby-header">
-    <div class="nearby-toolbar">
-      <a class="nearby-back" [routerLink]="homePath" aria-label="Voltar para a Home"
-        ><span aria-hidden="true">←</span></a
+  <app-page-header
+    title="Paradas próximas"
+    titleId="nearby-title"
+    subtitle="Raio 500 m • até 5 paradas"
+    [plain]="true"
+    [backHref]="homePath"
+    backLabel="Voltar para a Home"
+  >
+    <div page-content class="nearby-location-controls">
+      <button
+        type="button"
+        class="nearby-location"
+        (click)="useCurrentLocation()"
+        [disabled]="loading() || locating()"
+        [attr.aria-busy]="loading() || locating()"
       >
-      <h1 id="nearby-title">Paradas próximas</h1>
-      <app-theme-switcher />
+        <app-icon name="locate" />{{
+          locating() ? 'Obtendo localização…' : 'Usar localização atual'
+        }}
+      </button>
+      @if (originLabel()) {
+        <p class="nearby-origin">{{ originLabel() }}</p>
+      }
     </div>
-    <button
-      type="button"
-      class="nearby-location"
-      (click)="useCurrentLocation()"
-      [disabled]="loading() || locating()"
-    >
-      <app-icon name="locate" />{{ locating() ? 'Obtendo localização…' : 'Usar localização atual' }}
-    </button>
-    @if (originLabel()) {
-      <p class="nearby-origin">{{ originLabel() }}</p>
-    }
-    <p class="nearby-radius">Raio 500 m • até 5 paradas</p>
-  </header>
+  </app-page-header>
   <div class="nearby-content">
     @if (loading()) {
       <p class="nearby-state" role="status">Buscando paradas próximas…</p>
@@ -45,13 +49,11 @@
           <h2 id="nearby-list-title">
             {{ stops().length }} paradas • {{ distance(stops()[0].distance_meters) }} mais próxima
           </h2>
-          <span><i aria-hidden="true"></i>Atualizado</span>
         </div>
         <ol>
-          @for (stop of stops(); track stop.id; let last = $last) {
-            <li [class.is-selected]="selectedStop()?.id === stop.id" [class.is-last]="last">
-              <span class="nearby-rail" aria-hidden="true"><i></i></span
-              ><button
+          @for (stop of stops(); track stop.id) {
+            <li [class.is-selected]="selectedStop()?.id === stop.id">
+              <button
                 type="button"
                 class="nearby-stop-main"
                 [attr.aria-pressed]="selectedStop()?.id === stop.id"
@@ -59,34 +61,38 @@
                 (click)="selectStop(stop)"
               >
                 <span class="nearby-stop-title"
-                  ><strong>{{ stop.name }}</strong>
-                  @if (selectedStop()?.id === stop.id) {
-                    <small>ATUAL</small>
-                  }</span
-                ><span class="nearby-stop-meta"
-                  ><span>{{ distance(stop.distance_meters) }}</span>
-                  @for (code of stop.line_codes; track code) {
-                    <small>{{ code }}</small>
-                  }
-                  @if (!stop.line_codes.length && stop.line_ids.length) {
-                    <span>{{ stop.line_ids.length }} linhas vinculadas</span>
-                  }
-                </span></button
-              ><button
+                  ><strong>{{ stop.name }}</strong
+                  ><span class="nearby-distance">{{ distance(stop.distance_meters) }}</span></span
+                >
+                @if (stop.address) {
+                  <span class="nearby-stop-address">{{ stop.address }}</span>
+                }
+              </button>
+              <div class="nearby-stop-meta">
+                @for (code of stop.line_codes; track code) {
+                  <small>{{ code }}</small>
+                }
+                @if (!stop.line_codes.length && stop.line_ids.length) {
+                  <span>{{ stop.line_ids.length }} linhas vinculadas</span>
+                }
+              </div>
+              <button
                 type="button"
                 class="nearby-stop-action"
                 [attr.aria-label]="'Ver ' + stop.name + ' no mapa'"
                 (click)="openMap(stop, stopMap)"
               >
-                <app-icon name="pin" /></button
-              ><button
+                <app-icon name="pin" />
+              </button>
+              <button
                 type="button"
                 class="nearby-stop-action"
                 [attr.aria-label]="'Informações de ' + stop.name"
                 (click)="openInfo(stop, stopInfo)"
               >
-                <app-icon name="info" /></button
-              ><a
+                <app-icon name="info" />
+              </button>
+              <a
                 class="nearby-stop-action nearby-navigate"
                 [href]="directionsUrl(stop)"
                 target="_blank"

@@ -15,11 +15,13 @@ import { IconComponent, IconName } from '../icon/icon.component';
           ariaCurrentWhenActive="page"
           [routerLinkActiveOptions]="activeMatchOptions"
         >
-          <span class="nav-icon"><app-icon [name]="item.icon" /></span>{{ item.label }}
+          <span class="nav-icon"><app-icon [name]="item.icon" /></span
+          ><span class="nav-label">{{ item.label }}</span>
         </a>
       }
     </div>
   </nav>`,
+  styleUrl: './bottom-nav.component.css',
 })
 export class BottomNavComponent {
   readonly activeMatchOptions: IsActiveMatchOptions = {
