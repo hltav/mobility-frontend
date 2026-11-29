@@ -3,17 +3,37 @@
     <a [routerLink]="profilePath" class="home-avatar" aria-label="Abrir perfil">{{ initials }}</a>
     <div class="home-user">
       <h1>Olá{{ firstName ? ', ' + firstName : '' }} <span aria-hidden="true">👋</span></h1>
-      <p><app-icon name="pin" /> São Paulo</p>
+      <p>
+        <app-icon name="pin" />{{
+          gpsFix() ? 'Localização aproximada' : mapOrigin()?.address || 'Escolha sua origem'
+        }}
+      </p>
     </div>
-    <app-theme-switcher />
-    <button
-      type="button"
-      class="home-notification"
-      aria-label="Notificações indisponíveis"
-      disabled
-    >
-      <app-icon name="bell" />
-    </button>
+    <div class="home-header-controls">
+      <button
+        type="button"
+        class="home-theme-button"
+        [attr.aria-label]="themeButtonLabel()"
+        [title]="themeButtonLabel()"
+        aria-describedby="home-theme-help"
+        (click)="toggleHomeTheme()"
+      >
+        <app-icon
+          [name]="theme.isDark() ? 'sun' : 'moon'"
+          [style.color]="theme.isDark() ? '#eab308' : null"
+        />
+      </button>
+      <span id="home-theme-help" class="sr-only"
+        >A opção Usar tema do sistema está disponível em Preferência de tema no rodapé.</span
+      >
+      <span
+        class="home-notification"
+        role="img"
+        aria-label="Notificações indisponíveis"
+        title="Notificações ainda não disponíveis"
+        ><app-icon name="bell"
+      /></span>
+    </div>
   </header>
 
   <div class="home-content">
@@ -35,17 +55,7 @@
           enterkeyhint="next"
         />
       </div>
-      <button
-        class="gps-button"
-        type="button"
-        (click)="useCurrentLocation()"
-        [disabled]="locating()"
-      >
-        <app-icon name="locate" />{{
-          locating() ? 'Buscando localização…' : 'Usar localização atual'
-        }}
-      </button>
-      <div class="journey-field">
+      <div class="journey-field destination-field">
         <span class="destination-dot"><app-icon name="pin" /></span>
         <label for="home-destination" class="sr-only">Destino</label>
         <input
@@ -58,49 +68,195 @@
           enterkeyhint="search"
         />
       </div>
+      <button
+        class="gps-button"
+        type="button"
+        (click)="useCurrentLocation()"
+        [disabled]="locating()"
+        [attr.aria-busy]="locating()"
+        aria-label="Usar localização atual"
+      >
+        <app-icon name="locate" />
+      </button>
+      <button type="submit" class="journey-submit" aria-label="Buscar linha">
+        <app-icon name="search" />
+      </button>
       @if (locationMessage()) {
         <p role="status" class="location-feedback">{{ locationMessage() }}</p>
       }
-      <div class="journey-actions">
-        <button type="button" (click)="findStops()"><app-icon name="navigation" /> Paradas</button
-        ><button type="submit"><app-icon name="search" /> Buscar linha</button>
-      </div>
     </form>
 
     <section class="quick-section" aria-labelledby="quick-title">
-      <div class="section-heading"><h2 id="quick-title">Acesso rápido</h2></div>
-      <nav class="home-shortcuts" aria-label="Acessos rápidos">
-        <button
-          type="button"
-          class="shortcut shortcut-primary"
-          (click)="loadNearby()"
-          [disabled]="loading()"
-        >
-          <app-icon name="compass" />Linhas próximas
+      <h2 id="quick-title" class="sr-only">Acesso rápido</h2>
+      <nav class="home-shortcuts journey-actions" aria-label="Acessos rápidos">
+        <button type="button" class="shortcut" (click)="findStops()">
+          <app-icon name="navigation" />Paradas próximas
         </button>
+        <a [routerLink]="mapPath" class="shortcut shortcut-primary"
+          ><app-icon name="compass" />Mapa ao vivo</a
+        >
         <a [routerLink]="favoritesPath" class="shortcut"
           ><app-icon name="heart" />Favoritos{{
             favoritesReady() ? ' • ' + favoriteIds().size : ''
           }}</a
         >
-        <a [routerLink]="mapPath" class="shortcut shortcut-map"><app-icon name="pin" />Mapa</a>
+        <button type="button" class="shortcut" (click)="loadNearby()" [disabled]="loading()">
+          <app-icon name="compass" />Linhas próximas
+        </button>
       </nav>
+    </section>
+
+    <section class="home-map-section" aria-labelledby="home-map-title">
+      <div class="section-heading">
+        <h2 id="home-map-title">Radar de ônibus</h2>
+        <a [routerLink]="mapPath" class="home-map-link" aria-label="Abrir mapa completo"
+          >Expandir mapa <app-icon name="expand"
+        /></a>
+      </div>
+      <details class="home-map-filters">
+        <summary>Linhas e percursos</summary>
+        <div class="home-line-map-controls">
+          <label for="home-map-line">Filtrar linha no mapa</label>
+          <select
+            id="home-map-line"
+            [ngModel]="mapLineFilterId()"
+            (ngModelChange)="selectedMapLineId.set($event)"
+          >
+            <option [ngValue]="null">Todas as linhas disponíveis</option>
+            @for (line of mapLines(); track lineKey(line)) {
+              @if (line.database_id != null) {
+                <option [ngValue]="line.database_id">
+                  {{ line.code }} · {{ line.origin }} → {{ line.destination }}
+                </option>
+              }
+            }
+            @if (!selectedMapLine()) {
+              <option [ngValue]="null">Nenhuma linha disponível</option>
+            }
+          </select>
+          <button
+            type="button"
+            class="text-link"
+            [disabled]="!favoritesReady()"
+            (click)="favoritesOnly() ? loadLines() : showFavoritesOnMap()"
+          >
+            {{ favoritesOnly() ? 'Linhas disponíveis' : 'Favoritas no mapa' }}
+          </button>
+          @if (lineMap.patterns().length > 1) {
+            <label for="home-map-pattern">Percurso</label>
+            <select
+              id="home-map-pattern"
+              [ngModel]="lineMap.value()"
+              (ngModelChange)="lineMap.selectPattern($event)"
+            >
+              @for (pattern of lineMap.patterns(); track lineMap.key(pattern)) {
+                <option [ngValue]="lineMap.key(pattern)">{{ lineMap.label(pattern) }}</option>
+              }
+            </select>
+          }
+        </div>
+      </details>
+      <div class="home-map-canvas" [style.height.px]="homeMapHeight + 2">
+        @for (region of mapRegions(); track gpsFix() ? 'gps' : region) {
+          <app-map
+            [height]="homeMapHeight"
+            [centerLat]="region ? region.point.lat : -23.5505"
+            [centerLng]="region ? region.point.lng : -46.6333"
+            [showZoomControls]="true"
+            [userPoint]="mapUserPoint()"
+            [buses]="mapBuses()"
+            [adaptiveBusMarkers]="true"
+            [compact]="true"
+            [journeyMode]="lineMap.pattern() !== null"
+            [journeyPattern]="lineMap.pattern()"
+            [popupLine]="mapLineFilterId() !== null ? selectedMapLine() : null"
+            [popupLines]="mapPopupLines()"
+            [fitKey]="mapLineFilterId()"
+          />
+        }
+        <span class="home-map-caption"
+          >{{ mapOrigin()?.address || 'São Paulo' }}
+          @if (
+            availableVehicles.ids().length &&
+            !availableVehicles.loading() &&
+            !availableVehicles.errors().size
+          ) {
+            <span role="status" aria-live="polite"> · {{ mapBuses().length }} ônibus</span>
+          }
+        </span>
+      </div>
+      @if (gpsFix()) {
+        <div class="home-radius-controls" role="group" aria-label="Raio dos ônibus próximos">
+          <button
+            type="button"
+            [attr.aria-pressed]="vehicleRadius() === 500"
+            (click)="vehicleRadius.set(500)"
+          >
+            500 m
+          </button>
+          <button
+            type="button"
+            [attr.aria-pressed]="vehicleRadius() === 1000"
+            (click)="vehicleRadius.set(1000)"
+          >
+            1 km
+          </button>
+          <button type="button" (click)="recenterLocation()">Recentralizar</button>
+        </div>
+      }
+      @if (gpsFix(); as fix) {
+        <p class="home-gps-accuracy">
+          Precisão informada: {{ fix.accuracyMeters }} m{{
+            fix.accuracyMeters > vehicleRadius() ? ' — localização imprecisa para este raio.' : ''
+          }}
+        </p>
+      }
     </section>
 
     <section class="home-lines" aria-labelledby="home-lines-title" [attr.aria-busy]="loading()">
       <div class="section-heading lines-heading">
         <h2 id="home-lines-title">
-          {{ nearby() ? 'Linhas próximas' : 'Linhas disponíveis'
-          }}{{ loading() ? '' : ' • ' + lines().length }}
+          {{
+            favoritesOnly()
+              ? 'Linhas favoritas'
+              : nearby()
+                ? 'Linhas próximas'
+                : 'Linhas disponíveis'
+          }}{{ loading() ? '' : ' • ' + visibleLines().length }}
         </h2>
-        <label class="line-filter"
+        <div class="home-line-actions">
+          <button
+            type="button"
+            class="home-filter-toggle"
+            aria-label="Filtrar linhas exibidas"
+            aria-controls="home-lines-filter"
+            [attr.aria-expanded]="lineFilterOpen()"
+            (click)="lineFilterOpen.set(!lineFilterOpen())"
+          >
+            <app-icon name="search" /></button
+          ><a [routerLink]="searchPath" class="home-all-lines">Ver todas</a>
+        </div>
+      </div>
+      @if (lineFilterOpen()) {
+        <label id="home-lines-filter" class="line-filter"
           ><app-icon name="search" /><input
             aria-label="Filtrar linhas exibidas"
             placeholder="Filtrar"
             [ngModel]="filterTerm()"
             (ngModelChange)="filterTerm.set($event)"
         /></label>
-      </div>
+      }
+      @if (gpsFix() && !selectedMapLine()) {
+        <p class="home-vehicle-status" role="status">
+          {{
+            regionalVehicles().status === 'unavailable'
+              ? 'Posições de ônibus da região indisponíveis no momento.'
+              : nearbyVehicles().length
+                ? nearbyVehicles().length + ' ônibus no raio selecionado.'
+                : 'Nenhum ônibus localizado no raio selecionado.'
+          }}
+        </p>
+      }
       @if (loading()) {
         <div class="surface status-panel" role="status">
           <app-icon name="bus" />
@@ -125,11 +281,20 @@
           <a [routerLink]="searchPath" class="text-link">Explorar busca</a>
         </div>
       } @else {
-        <div class="home-line-list">
-          @for (line of visibleLines(); track line.id) {
+        <div class="home-line-list" tabindex="0" role="region" aria-labelledby="home-lines-title">
+          @for (line of visibleLines(); track lineKey(line)) {
             <app-line-card
-              [line]="line"
+              [line]="cardLine(line)"
+              [class.home-route-repeated]="lineNameIncludesRoute(line)"
               [compact]="true"
+              [homeFeed]="true"
+              [showFeedDestination]="true"
+              [translucent]="true"
+              [presentation]="
+                line.database_id != null
+                  ? (linePresentations().get(line.database_id) ?? null)
+                  : null
+              "
               [favoriteActive]="isFavorite(line)"
               [favoriteDisabled]="!favoritesReady() || pendingFavorite() !== null"
               (viewDetails)="viewDetails($event)"
@@ -149,9 +314,26 @@
         </p>
       }
     </section>
+    <p class="home-map-note">
+      {{
+        mapOrigin()
+          ? 'Linhas próximas à origem consultada. O atendimento ao destino deve ser verificado na busca.'
+          : 'Informe a origem para consultar linhas próximas.'
+      }}
+    </p>
     <footer class="home-footer">
-      <a [routerLink]="searchPath">Ver todas as linhas <span aria-hidden="true">›</span></a
-      ><a [routerLink]="mapPath"><app-icon name="compass" />Mapa</a>
+      <a [routerLink]="searchPath">Ver todas as linhas <span aria-hidden="true">›</span></a>
+      <details class="home-theme-preferences">
+        <summary>Preferência de tema</summary>
+        <label
+          ><input
+            type="checkbox"
+            [checked]="theme.theme() === 'system'"
+            (change)="setSystemTheme($event)"
+          />Usar tema do sistema</label
+        >
+      </details>
+      <a [routerLink]="mapPath"><app-icon name="compass" />Mapa</a>
     </footer>
   </div>
 </div>

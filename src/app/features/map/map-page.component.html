@@ -1,11 +1,12 @@
 <section class="map-page" aria-labelledby="map-title">
-  <header class="map-page-header">
-    <div class="map-heading">
-      <h1 id="map-title">Mapa ao vivo</h1>
-      <p>São Paulo • {{ lines().length }} linhas</p>
-    </div>
+  <div class="map-page-header">
+    <app-page-header
+      title="Mapa ao vivo"
+      titleId="map-title"
+      [subtitle]="'São Paulo • ' + lines().length + ' linhas'"
+    />
     <div class="map-page-tools">
-      <app-theme-switcher /><button
+      <button
         type="button"
         class="map-control"
         (click)="useCurrentLocation()"
@@ -80,79 +81,85 @@
         </button>
       </div>
     }
-  </header>
+  </div>
   <div class="map-view">
     <app-map
       #liveMap
       [height]="'100%'"
       [showZoomControls]="false"
+      [adaptiveBusMarkers]="true"
+      [popupLine]="selectedLine()"
       [fitKey]="selectedLine()?.id ?? null"
       [buses]="visibleBuses()"
+      [selectedBusPrefix]="selectedBusPrefix()"
+      (selectedBusChange)="selectBus($event)"
       [routePoints]="routePoints()"
       [userPoint]="userPoint()"
     />
-    <span class="map-live-label" role="status"
-      ><i aria-hidden="true" [class.has-error]="busesError()"></i>{{ liveLabel() }}</span
-    >
-    <div class="map-zoom" role="group" aria-label="Zoom do mapa">
-      <button
-        type="button"
-        class="map-control"
-        aria-label="Aproximar mapa"
-        (click)="liveMap.zoomIn()"
+    <div class="map-overlays">
+      <span class="map-live-label" role="status"
+        ><i aria-hidden="true" [class.has-error]="busesError()"></i>{{ liveLabel() }}</span
       >
-        +</button
-      ><button
-        type="button"
-        class="map-control"
-        aria-label="Afastar mapa"
-        (click)="liveMap.zoomOut()"
-      >
-        −
-      </button>
-    </div>
-    @if (!loadingLines() && (linesError() || !lines().length)) {
-      <div class="map-empty" role="status">
-        <p>{{ linesError() || 'Nenhuma linha disponível para exibir no mapa.' }}</p>
-        <button type="button" (click)="loadLines()">Tentar novamente</button>
+      <div class="map-zoom" role="group" aria-label="Zoom do mapa">
+        <button
+          type="button"
+          class="map-control"
+          aria-label="Aproximar mapa"
+          (click)="liveMap.zoomIn()"
+        >
+          +</button
+        ><button
+          type="button"
+          class="map-control"
+          aria-label="Afastar mapa"
+          (click)="liveMap.zoomOut()"
+        >
+          −
+        </button>
       </div>
-    } @else if (!loadingLines() && !visibleLines().length) {
-      <p class="map-message" role="status">Nenhuma linha corresponde aos filtros.</p>
-    } @else if (!loadingLines() && !selectedLine()) {
-      <p class="map-message" role="status">
-        Posições indisponíveis para estas linhas. Você pode explorar o mapa ou consultar a busca.
-      </p>
-    } @else if (busesError()) {
-      <p class="map-message" role="status">
-        Não foi possível atualizar as posições.
-        <button type="button" (click)="refreshBuses()">Tentar novamente</button>
-      </p>
-    } @else if (locationMessage() || routeError()) {
-      <p class="map-message" role="status">{{ locationMessage() || routeError() }}</p>
-    } @else if (selectedLine() && !loadingBuses() && !visibleBuses().length) {
-      <p class="map-message" role="status">
-        {{
-          onlyMoving()
-            ? 'Nenhum veículo em movimento para esta linha.'
-            : 'Nenhum veículo localizado para esta linha no momento.'
-        }}
-      </p>
-    }
+      @if (!loadingLines() && (linesError() || !lines().length)) {
+        <div class="map-empty" role="status">
+          <p>{{ linesError() || 'Nenhuma linha disponível para exibir no mapa.' }}</p>
+          <button type="button" (click)="loadLines()">Tentar novamente</button>
+        </div>
+      } @else if (!loadingLines() && !visibleLines().length) {
+        <p class="map-message" role="status">Nenhuma linha corresponde aos filtros.</p>
+      } @else if (!loadingLines() && !selectedLine()) {
+        <p class="map-message" role="status">
+          Posições indisponíveis para estas linhas. Você pode explorar o mapa ou consultar a busca.
+        </p>
+      } @else if (busesError()) {
+        <p class="map-message" role="status">
+          Não foi possível atualizar as posições.
+          <button type="button" (click)="refreshBuses()">Tentar novamente</button>
+        </p>
+      } @else if (locationMessage() || routeError()) {
+        <p class="map-message" role="status">{{ locationMessage() || routeError() }}</p>
+      } @else if (selectedLine() && !loadingBuses() && !visibleBuses().length) {
+        <p class="map-message" role="status">
+          {{
+            onlyMoving()
+              ? 'Nenhum veículo em movimento para esta linha.'
+              : 'Nenhum veículo localizado para esta linha no momento.'
+          }}
+        </p>
+      }
+    </div>
   </div>
-  <nav class="map-line-strip" aria-label="Selecionar linha no mapa">
-    @for (line of visibleLines(); track line.id; let index = $index) {
+  <nav class="map-line-strip" aria-label="Selecionar linha no mapa" tabindex="0">
+    @for (line of visibleLines(); track line.id) {
       <button
         type="button"
         class="map-line-chip"
         [class.is-selected]="selectedLine()?.id === line.id"
-        [class.is-turquoise]="index % 3 === 1"
         [attr.aria-pressed]="selectedLine()?.id === line.id"
         [disabled]="line.database_id == null"
         [attr.aria-label]="'Mostrar linha ' + line.code + ', ' + line.name"
+        [title]="line.origin + ' → ' + line.destination"
         (click)="selectLine(line)"
       >
         <strong>{{ line.code }}</strong
-        ><span>{{ line.name }}</span>
+        ><span class="map-chip-separator" aria-hidden="true">·</span><span>{{ line.name }}</span>
       </button>
     } @empty {
       <span class="map-strip-empty">{{

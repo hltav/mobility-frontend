@@ -1,0 +1,75 @@
+:host {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 4px max(10px, env(safe-area-inset-right, 0px))
+    max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px));
+}
+:host .bottom-nav {
+  position: relative;
+  inset: auto;
+  box-sizing: border-box;
+  width: 100%;
+  margin-inline: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  background: var(--bg-card);
+  box-shadow: var(--shadow-card);
+}
+:host .bottom-nav-inner {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  min-height: 48px;
+}
+:host .bottom-nav a {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 48px;
+  gap: 3px;
+  padding: 5px 2px;
+  border-radius: 15px;
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: 0;
+  text-decoration: none;
+  color: var(--text-muted);
+}
+:host .bottom-nav a.is-active {
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+:host .bottom-nav .nav-icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 0;
+}
+:host .bottom-nav a.is-active .nav-icon {
+  background: transparent;
+}
+:host .bottom-nav app-icon {
+  width: 19px;
+  height: 19px;
+}
+.nav-label {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+:host .bottom-nav a:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}

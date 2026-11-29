@@ -72,6 +72,12 @@ describe('Remoção das entradas demonstrativas e preservação da sessão', () 
     });
     http.expectOne(`${environment.apiUrl}/favorites`).flush({ data: [] });
     harness.detectChanges();
+    http.expectOne(`${environment.apiUrl}/v1/lines/8/journey-patterns`).flush({ data: {
+      contract_version: 1,
+      line: { id: 8, code: 'REAL', sptrans_line_id: 9001, sptrans_direction: null },
+      status: 'unavailable', reason: 'no_active_confirmed_pattern', patterns: [],
+    } });
+    http.expectOne(`${environment.apiUrl}/lines/8/buses`).flush({ data: [] });
     expect(realHome.lines().map((line) => line.code)).toEqual(['REAL']);
     expect(harness.routeNativeElement?.querySelector('.home-preview-notice')).toBeNull();
     expect(realAuth.getUser()).toEqual(sessionUser);

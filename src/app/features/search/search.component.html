@@ -1,110 +1,122 @@
 <section class="search-page" aria-labelledby="search-title">
-  <header class="search-header">
-    <div class="search-heading">
-      <h1 id="search-title">Buscar linhas</h1>
-      <app-theme-switcher />
-    </div>
-    <div class="search-input-wrap" role="search">
-      <app-icon name="search" />
-      <label for="line-search" class="sr-only">Buscar por código, nome, origem ou destino</label>
-      <input
-        id="line-search"
-        type="search"
-        [ngModel]="query()"
-        (ngModelChange)="onQueryChange($event)"
-        placeholder="Código, nome, origem, destino..."
-        autocomplete="off"
-        enterkeyhint="search"
-      />
-    </div>
-    <nav class="search-chips" aria-label="Filtros da busca">
-      <button
-        type="button"
-        [class.is-selected]="direction() === 0"
-        [attr.aria-pressed]="direction() === 0"
-        (click)="direction.set(0)"
-      >
-        Todas
-      </button>
-      <button
-        type="button"
-        [class.is-selected]="direction() === 1"
-        [attr.aria-pressed]="direction() === 1"
-        [disabled]="!hasDirectionData()"
-        [title]="
-          hasDirectionData()
-            ? 'Mostrar linhas de ida'
-            : 'Sentido não informado nas linhas retornadas'
-        "
-        (click)="direction.set(1)"
-      >
-        Ida
-      </button>
-      <button
-        type="button"
-        [class.is-selected]="direction() === 2"
-        [attr.aria-pressed]="direction() === 2"
-        [disabled]="!hasDirectionData()"
-        [title]="
-          hasDirectionData()
-            ? 'Mostrar linhas de volta'
-            : 'Sentido não informado nas linhas retornadas'
-        "
-        (click)="direction.set(2)"
-      >
-        Volta
-      </button>
-      <button
-        type="button"
-        class="filters-toggle"
-        [class.is-selected]="filtersOpen()"
-        [attr.aria-expanded]="filtersOpen()"
-        aria-controls="search-filters"
-        (click)="filtersOpen.set(!filtersOpen())"
-      >
-        <app-icon name="filter" />Filtros
-      </button>
-    </nav>
-    @if (filtersOpen()) {
-      <div id="search-filters" class="search-filters">
-        <label for="search-origin">Origem</label>
-        <input
-          id="search-origin"
-          [(ngModel)]="fromTerm"
-          (input)="onFromInput()"
-          (blur)="onFromBlur()"
-          placeholder="De onde você vai sair?"
-          autocomplete="street-address"
-        />
-        <label for="search-destination">Destino</label>
-        <input
-          id="search-destination"
-          [(ngModel)]="toTerm"
-          (input)="onToInput()"
-          (blur)="onToBlur()"
-          placeholder="Para onde você vai?"
-        />
-        <button
-          type="button"
-          class="search-location"
-          (click)="useCurrentLocation()"
-          [disabled]="isLocating()"
-        >
-          <app-icon name="locate" />{{
-            isLocating() ? 'Buscando localização…' : 'Usar localização atual'
-          }}
-        </button>
-        <label class="favorites-filter"
-          ><input
-            type="checkbox"
-            [ngModel]="onlyFavorites()"
-            (ngModelChange)="onlyFavorites.set($event)"
-            [disabled]="!favoritesReady()"
-          />Somente favoritos</label
-        >
+  <div class="search-header">
+    <app-page-header title="Buscar linhas" titleId="search-title" [plain]="true">
+      <div page-content class="search-controls">
+        <div class="search-input-wrap" role="search">
+          <app-icon name="search" />
+          <label for="line-search" class="sr-only"
+            >Buscar por código, nome, origem ou destino</label
+          >
+          <input
+            id="line-search"
+            type="search"
+            [ngModel]="query()"
+            (ngModelChange)="onQueryChange($event)"
+            placeholder="Código, nome, origem, destino..."
+            autocomplete="off"
+            enterkeyhint="search"
+          />
+          @if (query()) {
+            <button
+              type="button"
+              class="search-clear"
+              aria-label="Limpar busca"
+              (click)="onQueryChange('')"
+            >
+              <app-icon name="close" />
+            </button>
+          }
+        </div>
+        <nav class="search-chips" aria-label="Filtros da busca">
+          <button
+            type="button"
+            [class.is-selected]="direction() === 0"
+            [attr.aria-pressed]="direction() === 0"
+            (click)="direction.set(0)"
+          >
+            Todas
+          </button>
+          <button
+            type="button"
+            [class.is-selected]="direction() === 1"
+            [attr.aria-pressed]="direction() === 1"
+            [disabled]="!hasDirectionData()"
+            [title]="
+              hasDirectionData()
+                ? 'Mostrar linhas de ida'
+                : 'Sentido não informado nas linhas retornadas'
+            "
+            (click)="direction.set(1)"
+          >
+            Ida
+          </button>
+          <button
+            type="button"
+            [class.is-selected]="direction() === 2"
+            [attr.aria-pressed]="direction() === 2"
+            [disabled]="!hasDirectionData()"
+            [title]="
+              hasDirectionData()
+                ? 'Mostrar linhas de volta'
+                : 'Sentido não informado nas linhas retornadas'
+            "
+            (click)="direction.set(2)"
+          >
+            Volta
+          </button>
+          <button
+            type="button"
+            class="filters-toggle"
+            [class.is-selected]="filtersOpen()"
+            [attr.aria-expanded]="filtersOpen()"
+            aria-controls="search-filters"
+            (click)="filtersOpen.set(!filtersOpen())"
+          >
+            <app-icon name="filter" />Filtros
+          </button>
+        </nav>
+        @if (filtersOpen()) {
+          <div id="search-filters" class="search-filters">
+            <label for="search-origin">Origem</label>
+            <input
+              id="search-origin"
+              [(ngModel)]="fromTerm"
+              (input)="onFromInput()"
+              (blur)="onFromBlur()"
+              placeholder="De onde você vai sair?"
+              autocomplete="street-address"
+            />
+            <label for="search-destination">Destino</label>
+            <input
+              id="search-destination"
+              [(ngModel)]="toTerm"
+              (input)="onToInput()"
+              (blur)="onToBlur()"
+              placeholder="Para onde você vai?"
+            />
+            <button
+              type="button"
+              class="search-location"
+              (click)="useCurrentLocation()"
+              [disabled]="isLocating()"
+            >
+              <app-icon name="locate" />{{
+                isLocating() ? 'Buscando localização…' : 'Usar localização atual'
+              }}
+            </button>
+            <label class="favorites-filter"
+              ><input
+                type="checkbox"
+                [ngModel]="onlyFavorites()"
+                (ngModelChange)="onlyFavorites.set($event)"
+                [disabled]="!favoritesReady()"
+              />Somente favoritos</label
+            >
+          </div>
+        }
       </div>
-    }
-  </header>
+    </app-page-header>
+  </div>
 
   <div class="search-results" aria-label="Resultados da busca" [attr.aria-busy]="isLoading()">
     @if (isLoading()) {
@@ -127,10 +139,18 @@
           <button type="button" (click)="loadFavorites()">Tentar novamente</button>
         </p>
       }
+      <p class="search-result-count" role="status">
+        {{ filteredLines().length }}
+        {{ filteredLines().length === 1 ? 'linha encontrada' : 'linhas encontradas' }}
+      </p>
       @for (line of filteredLines(); track line.id) {
         <app-line-card
           [line]="line"
           [compact]="true"
+          [homeFeed]="true"
+          [showFeedDestination]="true"
+          [translucent]="true"
+          [removableFavorite]="true"
           [favoriteActive]="!!line.isFavorite"
           [favoriteDisabled]="!favoritesReady() || pendingFavorite() !== null"
           (viewDetails)="viewDetails($event)"

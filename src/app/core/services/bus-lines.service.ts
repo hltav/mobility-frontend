@@ -6,6 +6,7 @@ import { environment } from '../../../environments/environment';
 import { normalizeBusLine } from '../mappers/normalize-bus-line.mapper';
 import { ApiResponse } from '../schemas/api-response.schema';
 import {
+  LineDirectionResolutionSchema,
   LineStop,
   LineStopSchema,
   LineStopsResponseSchema,
@@ -69,14 +70,30 @@ export class BusLinesService {
       );
   }
 
+  resolveLineDirection(
+    current: { id: number; code: string; sptransId: number },
+    direction: 1 | 2,
+  ): Observable<number | null> {
+    return this.requestStops(current.id, direction).pipe(
+      map((response) => {
+        const { data } = LineDirectionResolutionSchema.parse(response);
+        const line = data.line;
+        if (
+          data.status !== 'legacy_unordered' ||
+          line.id !== current.id ||
+          line.code !== current.code ||
+          line.direction !== direction ||
+          line.resolved_line_id === current.id ||
+          line.sptrans_id === null ||
+          line.sptrans_id === current.sptransId
+        ) return null;
+        return line.resolved_line_id;
+      }),
+    );
+  }
+
   getStops(id: number, direction?: 1 | 2): Observable<LineStop[]> {
-    let params = new HttpParams();
-
-    if (direction) {
-      params = params.set('direction', direction.toString());
-    }
-
-    return this.http.get<ApiResponse<unknown>>(`${this.apiUrl}/${id}/stops`, { params }).pipe(
+    return this.requestStops(id, direction).pipe(
       map((response) => {
         const data = response.data;
         const stops = this.extractStopsPayload(data);
@@ -239,6 +256,11 @@ export class BusLinesService {
     return [line.code, line.origin, line.destination]
       .map((value) => value.trim().toLowerCase())
       .join('|');
+  }
+
+  private requestStops(id: number, direction?: 1 | 2) {
+    const params = direction === undefined ? undefined : new HttpParams().set('direction', direction);
+    return this.http.get<ApiResponse<unknown>>(`${this.apiUrl}/${id}/stops`, { params });
   }
 
   private extractStopsPayload(data: unknown): unknown[] {

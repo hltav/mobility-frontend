@@ -9,6 +9,8 @@ const BusLineDtoSchema = z.object({
   direction: BusLineSchema.shape.direction,
   origin: z.string(),
   destination: z.string(),
+  expected_destination: BusLineSchema.shape.expected_destination,
+  circular: BusLineSchema.shape.circular,
   variants: z.array(z.unknown()).optional(),
   isFavorite: z.boolean().optional(),
 });
@@ -25,6 +27,8 @@ export const normalizeBusLine = (item: unknown): BusLine => {
     direction: dto.direction,
     origin: dto.origin,
     destination: dto.destination,
+    ...(dto.expected_destination !== undefined && { expected_destination: dto.expected_destination }),
+    ...(dto.circular !== undefined && { circular: dto.circular }),
     variants: dto.variants ?? [],
     isFavorite: dto.isFavorite ?? false,
   });

@@ -5,12 +5,11 @@ import { FavoritesService } from '../../core/services/favorites.service';
 import { PwaService } from '../../core/services/pwa.service';
 import { Theme, ThemeService } from '../../core/services/theme.service';
 import { IconComponent, IconName } from '../../shared/components/icon/icon.component';
-import { ThemeSwitcherComponent } from '../../shared/components/theme-switcher/theme-switcher.component';
 
 @Component({
   selector: 'app-profile',
   standalone: true,
-  imports: [IconComponent, ThemeSwitcherComponent],
+  imports: [IconComponent],
   templateUrl: './profile.component.html',
   styleUrl: './profile.component.css',
 })
@@ -33,9 +32,9 @@ export class ProfileComponent implements OnInit {
   readonly favoritesCount = signal<number | null>(null);
   readonly information = signal<'privacy' | 'about' | 'help' | null>(null);
   readonly options: { value: Theme; label: string; description: string; icon: IconName }[] = [
-    { value: 'light', label: 'Light', description: 'Claro', icon: 'sun' },
-    { value: 'dark', label: 'Dark', description: 'Escuro', icon: 'moon' },
-    { value: 'system', label: 'System', description: 'Auto', icon: 'monitor' },
+    { value: 'light', label: 'Claro', description: 'Claro', icon: 'sun' },
+    { value: 'dark', label: 'Escuro', description: 'Escuro', icon: 'moon' },
+    { value: 'system', label: 'Sistema', description: 'Sistema', icon: 'monitor' },
   ];
 
   ngOnInit() {
