@@ -15,7 +15,10 @@ import {
 } from 'rxjs';
 import { BusLine } from '../../core/schemas/bus-line.schema';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
-import { RealtimeService } from '../../core/services/real-time.service';
+import {
+  InvalidPositionsEnvelopeError,
+  RealtimeService,
+} from '../../core/services/real-time.service';
 import { validGeographicPoint } from './nearby-vehicles';
 
 export function eligibleHomeLineIds(lines: readonly BusLine[]): number[] {
@@ -85,7 +88,7 @@ export class HomeAvailableVehicles {
                   catchError((error: unknown) =>
                     of({
                       id,
-                      buses: [] as RealTimeBus[],
+                      buses: error instanceof InvalidPositionsEnvelopeError ? null : [],
                       error:
                         error instanceof HttpErrorResponse
                           ? `HTTP ${error.status}`
@@ -101,7 +104,10 @@ export class HomeAvailableVehicles {
         takeUntilDestroyed(this.destroyRef),
       )
       .subscribe((results) => {
-        this.positions.set(new Map(results.map((result) => [result.id, result.buses])));
+        this.positions.update(
+          (previous) =>
+            new Map(results.map(({ id, buses }) => [id, buses ?? previous.get(id) ?? []])),
+        );
         this.errors.set(
           new Map(
             results.filter((result) => result.error).map((result) => [result.id, result.error]),

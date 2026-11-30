@@ -11,7 +11,6 @@ import {
   LineStopSchema,
   LineStopsResponseSchema,
   NearbyResponseDtoSchema,
-  PaginatedResponse,
   TripNearestResponseSchema,
 } from '../schemas/bus-line-service.schema';
 import { BusLine, BusLineSchema } from '../schemas/bus-line.schema';
@@ -20,6 +19,11 @@ import {
   NearbyResponse,
   NearbyResponseSchema,
 } from '../schemas/nearby-response.schema';
+
+const lineCatalogItems = z.array(z.unknown());
+const lineCatalogResponse = z.object({
+  data: z.union([lineCatalogItems, z.object({ data: lineCatalogItems })]),
+});
 
 @Injectable({ providedIn: 'root' })
 export class BusLinesService {
@@ -45,14 +49,12 @@ export class BusLinesService {
       httpParams = httpParams.set('per_page', params.per_page.toString());
     }
 
-    return this.http
-      .get<ApiResponse<unknown[] | PaginatedResponse<unknown>>>(this.apiUrl, { params: httpParams })
-      .pipe(
-        map((response) => {
-          const data = Array.isArray(response.data) ? response.data : (response.data?.data ?? []);
-          return data.map(normalizeBusLine);
-        }),
-      );
+    return this.http.get<unknown>(this.apiUrl, { params: httpParams }).pipe(
+      map((response) => {
+        const { data } = lineCatalogResponse.parse(response);
+        return (Array.isArray(data) ? data : data.data).map(normalizeBusLine);
+      }),
+    );
   }
 
   getById(id: number): Observable<BusLine> {
@@ -86,7 +88,8 @@ export class BusLinesService {
           line.resolved_line_id === current.id ||
           line.sptrans_id === null ||
           line.sptrans_id === current.sptransId
-        ) return null;
+        )
+          return null;
         return line.resolved_line_id;
       }),
     );
@@ -259,7 +262,8 @@ export class BusLinesService {
   }
 
   private requestStops(id: number, direction?: 1 | 2) {
-    const params = direction === undefined ? undefined : new HttpParams().set('direction', direction);
+    const params =
+      direction === undefined ? undefined : new HttpParams().set('direction', direction);
     return this.http.get<ApiResponse<unknown>>(`${this.apiUrl}/${id}/stops`, { params });
   }
 
