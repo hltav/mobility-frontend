@@ -47,9 +47,6 @@ export class StopProgressService {
             result.data.vehicles.some(
               (vehicle) =>
                 vehicle.operational_line_id !== id ||
-                (!preview &&
-                  vehiclePrefix !== undefined &&
-                  vehicle.vehicle_prefix !== vehiclePrefix) ||
                 (preview &&
                   ((vehicle.feed_version_id != null && vehicle.feed_version_id !== feed) ||
                     (vehicle.pattern_id != null && vehicle.pattern_id !== pattern))),
@@ -58,7 +55,17 @@ export class StopProgressService {
             throw new Error('Unexpected stop progress identity.');
           }
 
-          return result;
+          if (vehiclePrefix === undefined) return result;
+
+          return {
+            ...result,
+            data: {
+              ...result.data,
+              vehicles: result.data.vehicles.filter(
+                (vehicle) => vehicle.vehicle_prefix === vehiclePrefix,
+              ),
+            },
+          };
         }),
       );
     });
