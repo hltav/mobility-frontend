@@ -14,7 +14,18 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, ActivatedRoute } from '@angular/router';
-import { EMPTY, Subscription, catchError, filter, finalize, firstValueFrom, interval, of, switchMap, takeUntil } from 'rxjs';
+import {
+  EMPTY,
+  Subscription,
+  catchError,
+  filter,
+  finalize,
+  firstValueFrom,
+  interval,
+  of,
+  switchMap,
+  takeUntil,
+} from 'rxjs';
 import { BusLine } from '../../core/schemas/bus-line.schema';
 import { LineStop } from '../../core/schemas/bus-line-service.schema';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
@@ -85,31 +96,43 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
     // The successful /lines/{id} request identifies the line even if its DTO omits id.
     return { ...line, database_id: id };
   });
-  private readonly oppositeDirection = computed<OppositeDirection | null>(() => {
-    const line = this.popupLine();
-    const identity = this.journeys.lineIdentity();
-    if (
-      !line || line.circular || !identity ||
-      line.database_id !== identity.id || line.code !== identity.code ||
-      !Number.isSafeInteger(identity.sptrans_line_id) || identity.sptrans_line_id <= 0 ||
-      (line.sptrans_id != null && line.sptrans_id !== identity.sptrans_line_id) ||
-      (line.direction != null && line.direction !== identity.sptrans_direction)
-    ) return null;
-    const currentDirection = identity.sptrans_direction;
-    if (currentDirection !== 1 && currentDirection !== 2) return null;
+  private readonly oppositeDirection = computed<OppositeDirection | null>(
+    () => {
+      const line = this.popupLine();
+      const identity = this.journeys.lineIdentity();
+      if (
+        !line ||
+        line.circular ||
+        !identity ||
+        line.database_id !== identity.id ||
+        line.code !== identity.code ||
+        !Number.isSafeInteger(identity.sptrans_line_id) ||
+        identity.sptrans_line_id <= 0 ||
+        (line.sptrans_id != null && line.sptrans_id !== identity.sptrans_line_id) ||
+        (line.direction != null && line.direction !== identity.sptrans_direction)
+      )
+        return null;
+      const currentDirection = identity.sptrans_direction;
+      if (currentDirection !== 1 && currentDirection !== 2) return null;
 
-    return {
-      id: identity.id,
-      code: identity.code,
-      sptransId: identity.sptrans_line_id,
-      direction: currentDirection === 1 ? 2 : 1,
-    };
-  }, {
-    equal: (previous, current) => previous?.id === current?.id &&
-      previous?.code === current?.code && previous?.sptransId === current?.sptransId &&
-      previous?.direction === current?.direction,
-  });
-  private readonly directionResolution = signal<{ source: OppositeDirection; id: number } | null>(null);
+      return {
+        id: identity.id,
+        code: identity.code,
+        sptransId: identity.sptrans_line_id,
+        direction: currentDirection === 1 ? 2 : 1,
+      };
+    },
+    {
+      equal: (previous, current) =>
+        previous?.id === current?.id &&
+        previous?.code === current?.code &&
+        previous?.sptransId === current?.sptransId &&
+        previous?.direction === current?.direction,
+    },
+  );
+  private readonly directionResolution = signal<{ source: OppositeDirection; id: number } | null>(
+    null,
+  );
   readonly canSwitchDirection = computed(() => this.oppositeDirection() !== null);
   readonly switchingDirection = signal(false);
   readonly buses = signal<RealTimeBus[]>([]);
@@ -182,7 +205,8 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       (line?.direction != null &&
         progress.sptrans_direction != null &&
         progress.sptrans_direction !== line.direction) ||
-      (progress.gtfs_direction_id != null && progress.gtfs_direction_id !== pattern?.gtfs_direction_id)
+      (progress.gtfs_direction_id != null &&
+        progress.gtfs_direction_id !== pattern?.gtfs_direction_id)
     ) {
       return null;
     }
@@ -196,7 +220,8 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
   readonly timelineProgress = computed(() => {
     const pattern = this.staticJourneyPattern();
     const progress = this.selectedProgress();
-    return pattern && progress?.match_status === 'matched' &&
+    return pattern &&
+      progress?.match_status === 'matched' &&
       (progress.gtfs_direction_id ?? null) === pattern.gtfs_direction_id
       ? progress
       : null;
@@ -264,7 +289,7 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       untracked(() =>
         this.stopProgress.load(
           lineId != null && pattern && selected
-            ? { lineId, pattern, source: 'operational' }
+            ? { lineId, vehiclePrefix: selected.prefix, pattern, source: 'operational' }
             : null,
           refresh,
         ),
@@ -310,12 +335,20 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
     try {
       const cached = this.directionResolution();
       const routeChanges = this.route.paramMap ?? EMPTY;
-      const id = cached?.source === source
-        ? cached.id
-        : await firstValueFrom(this.busLinesService.resolveLineDirection(source, source.direction).pipe(
-            takeUntil(routeChanges.pipe(filter((params) => Number(params.get('id')) !== source.id))),
-            takeUntilDestroyed(this.destroyRef),
-          ), { defaultValue: null });
+      const id =
+        cached?.source === source
+          ? cached.id
+          : await firstValueFrom(
+              this.busLinesService
+                .resolveLineDirection(source, source.direction)
+                .pipe(
+                  takeUntil(
+                    routeChanges.pipe(filter((params) => Number(params.get('id')) !== source.id)),
+                  ),
+                  takeUntilDestroyed(this.destroyRef),
+                ),
+              { defaultValue: null },
+            );
       if (id === null || this.oppositeDirection() !== source) return;
 
       this.directionResolution.set({ source, id });
