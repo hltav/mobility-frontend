@@ -60,6 +60,7 @@
     "@modelcontextprotocol/sdk": {
       "@hono/node-server": "1.19.15",
       "express": "5.2.1"
-    }
+    },
+    "tar": "^8.0.2"
   }
 }

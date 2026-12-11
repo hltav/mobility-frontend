@@ -93,7 +93,12 @@ describe('Selected vehicle stop progress', () => {
       providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
     });
     const state = TestBed.inject(LineStopProgress);
-    const context = { lineId: 7, pattern: pattern(), source: 'operational' as const };
+    const context = {
+      lineId: 7,
+      vehiclePrefix: '1234',
+      pattern: pattern(),
+      source: 'operational' as const,
+    };
     state.load(context, 1);
     state.load(context, 1);
     expect(api.getOperational).toHaveBeenCalledTimes(1);
@@ -152,7 +157,12 @@ describe('Selected vehicle stop progress', () => {
       providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
     });
     const state = TestBed.inject(LineStopProgress);
-    const context = { lineId: 7, pattern: pattern(), source: 'operational' as const };
+    const context = {
+      lineId: 7,
+      vehiclePrefix: '1234',
+      pattern: pattern(),
+      source: 'operational' as const,
+    };
     state.load(context, 1);
     expect(state.vehicles()[0].upcoming_stops?.[0]?.eta_minutes).toBe(5);
     state.load(context, 2);
@@ -176,21 +186,29 @@ describe('Selected vehicle stop progress', () => {
     const previous = new Subject<ReturnType<typeof response>>();
     const current = new Subject<ReturnType<typeof response>>();
     const api = {
-      getOperational: vi.fn().mockReturnValueOnce(of(outbound))
-        .mockReturnValueOnce(previous).mockReturnValueOnce(current),
+      getOperational: vi
+        .fn()
+        .mockReturnValueOnce(of(outbound))
+        .mockReturnValueOnce(previous)
+        .mockReturnValueOnce(current),
     };
     TestBed.configureTestingModule({
       providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
     });
     const state = TestBed.inject(LineStopProgress);
-    const outboundContext = { lineId: 7, pattern: pattern(), source: 'operational' as const };
+    const outboundContext = {
+      lineId: 7,
+      vehiclePrefix: '1234',
+      pattern: pattern(),
+      source: 'operational' as const,
+    };
     const inboundPattern = { ...pattern(), pattern_id: 902, gtfs_direction_id: 1 as const };
     state.load(outboundContext, 1);
     expect(state.vehicles()).toEqual(outbound.data.vehicles);
     state.load(outboundContext, 2);
     expect(previous.observed).toBe(true);
     state.load({ ...outboundContext, lineId: 8, pattern: inboundPattern }, 2);
-    expect(api.getOperational).toHaveBeenLastCalledWith(8);
+    expect(api.getOperational).toHaveBeenLastCalledWith(8, '1234');
     expect(previous.observed).toBe(false);
     previous.next(outbound);
     expect(state.vehicles()).toEqual([]);
@@ -205,12 +223,21 @@ describe('Selected vehicle stop progress', () => {
     const state = TestBed.inject(LineStopProgress);
     const patterns =
       PreviewJourneyPatternsResponseSchema.parse(localRoute971Fixture()).data.patterns;
-    state.load({ lineId: 1, pattern: patterns[0], source: 'local-preview' }, 1);
+    state.load(
+      { lineId: 1, pattern: patterns[0], source: 'local-preview', vehiclePrefix: '1234' },
+      1,
+    );
     expect(api.getPreview).toHaveBeenCalledWith(1, 1655, 1);
-    state.load({ lineId: 1, pattern: patterns[1], source: 'local-preview' }, 2);
+    state.load(
+      { lineId: 1, pattern: patterns[1], source: 'local-preview', vehiclePrefix: '1234' },
+      2,
+    );
     expect(api.getPreview).toHaveBeenCalledTimes(1);
     expect(state.vehicles()).toEqual([]);
-    state.load({ lineId: 2, pattern: patterns[1], source: 'local-preview' }, 3);
+    state.load(
+      { lineId: 2, pattern: patterns[1], source: 'local-preview', vehiclePrefix: '1234' },
+      3,
+    );
     expect(api.getPreview).toHaveBeenLastCalledWith(1, 1656, 2);
     expect(api.getOperational).not.toHaveBeenCalled();
     expect(productionPairs).toEqual([]);

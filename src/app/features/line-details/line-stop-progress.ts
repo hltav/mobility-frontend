@@ -1,15 +1,16 @@
-import { displayStopName } from './journey-stop-presentation';
 import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subscription } from 'rxjs';
 import { JourneyPattern } from '../../core/schemas/journey-pattern.schema';
 import { VehicleStopProgress } from '../../core/schemas/stop-progress.schema';
-import { StopProgressService } from '../../core/services/stop-progress.service';
 import { localStopProgressPreviewPairs } from '../../core/services/local-journey-preview.config';
+import { StopProgressService } from '../../core/services/stop-progress.service';
+import { displayStopName } from './journey-stop-presentation';
 
 export interface ProgressContext {
   lineId: number;
+  vehiclePrefix: string;
   pattern: JourneyPattern;
   source: 'operational' | 'local-preview';
 }
@@ -27,7 +28,7 @@ export class LineStopProgress {
   readonly reason = signal<string | null>(null);
   load(context: ProgressContext | null, refresh: number) {
     const key = context
-      ? `${context.source}:${context.lineId}:${context.pattern.feed_version_id}:${context.pattern.pattern_id}`
+      ? `${context.source}:${context.lineId}:${context.pattern.feed_version_id}:${context.pattern.pattern_id}:${context.vehiclePrefix}`
       : '';
     const requestKey = `${key}:${refresh}`;
     if (requestKey === this.requestKey) return;
@@ -43,7 +44,7 @@ export class LineStopProgress {
       this.vehicles.set([]);
       return;
     }
-    const { lineId, pattern, source } = context;
+    const { lineId, pattern, source, vehiclePrefix } = context;
     const local = localStopProgressPreviewPairs.some(
       (pair) =>
         pair.lineId === lineId &&
@@ -65,7 +66,7 @@ export class LineStopProgress {
     const request =
       source === 'local-preview'
         ? this.api.getPreview(pattern.feed_version_id, pattern.pattern_id, lineId)
-        : this.api.getOperational(lineId);
+        : this.api.getOperational(lineId, vehiclePrefix);
     this.request = request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (result) => {
         if (revision !== this.revision) return;

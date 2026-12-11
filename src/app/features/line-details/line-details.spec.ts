@@ -12,9 +12,7 @@ import { TEST_LINES } from '../../../testing/fixtures/transit.fixture';
 import { RealTimeBusSchema } from '../../core/schemas/real-timeBus.schema';
 import { BusLine } from '../../core/schemas/bus-line.schema';
 import { JourneyPattern } from '../../core/schemas/journey-pattern.schema';
-import {
-  OperationalJourneyPatternsResponseSchema,
-} from '../../core/schemas/journey-pattern.schema';
+import { OperationalJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
 import {
   JOURNEY_PREVIEW_CONFIG,
   JourneyPatternsService,
@@ -29,7 +27,10 @@ import {
   projectedStopProgressFixture,
   stopProgressFixture,
 } from '../../../testing/fixtures/stop-progress.fixture';
-import { StopProgressResponseSchema, VehicleStopProgress } from '../../core/schemas/stop-progress.schema';
+import {
+  StopProgressResponseSchema,
+  VehicleStopProgress,
+} from '../../core/schemas/stop-progress.schema';
 
 @Component({ selector: 'app-map', standalone: true, template: '' })
 class StubMap {
@@ -58,7 +59,10 @@ describe('Automatic official line journeys', () => {
   beforeEach(() => localStorage.removeItem(preferenceKey));
   afterEach(() => localStorage.removeItem(preferenceKey));
   const lines = {
-    getById: vi.fn(), resolveLineDirection: vi.fn(), getStops: vi.fn(), getRoutePath: vi.fn(),
+    getById: vi.fn(),
+    resolveLineDirection: vi.fn(),
+    getStops: vi.fn(),
+    getRoutePath: vi.fn(),
   };
   const favorites = { getFavorites: vi.fn(), addFavorite: vi.fn(), removeFavorite: vi.fn() };
   const realtime = { getBuses: vi.fn() };
@@ -125,7 +129,12 @@ describe('Automatic official line journeys', () => {
     realtime.getBuses.mockReturnValue(of(TEST_LINES[0].buses));
     gtfs.getOperational.mockImplementation((id: number) => of(operational(id)));
   });
-  function render(gtfsPreviewEnabled = false, production = false, id = 146, optedIn = gtfsPreviewEnabled) {
+  function render(
+    gtfsPreviewEnabled = false,
+    production = false,
+    id = 146,
+    optedIn = gtfsPreviewEnabled,
+  ) {
     if (optedIn) localStorage.setItem(preferenceKey, 'true');
     params = new BehaviorSubject(convertToParamMap({ id: String(id) }));
     TestBed.configureTestingModule({
@@ -154,62 +163,98 @@ describe('Automatic official line journeys', () => {
   }
 
   function progressFor(
-    lineId: number, prefix: string, pattern: JourneyPattern, overrides: Partial<VehicleStopProgress> = {},
+    lineId: number,
+    prefix: string,
+    pattern: JourneyPattern,
+    overrides: Partial<VehicleStopProgress> = {},
   ) {
     const { data } = stopProgressFixture(lineId);
     const row = data.vehicles[0];
-    return StopProgressResponseSchema.parse({ data: {
-      ...data,
-      vehicles: [{
-        ...row,
-        vehicle_prefix: prefix,
-        observed_at: new Date().toISOString(),
-        feed_version_id: pattern.feed_version_id,
-        pattern_id: pattern.pattern_id,
-        gtfs_direction_id: pattern.gtfs_direction_id,
-        next_stop: { ...row.next_stop, ...pattern.stops[1] },
-        ...overrides,
-      }],
-    } });
+    return StopProgressResponseSchema.parse({
+      data: {
+        ...data,
+        vehicles: [
+          {
+            ...row,
+            vehicle_prefix: prefix,
+            observed_at: new Date().toISOString(),
+            feed_version_id: pattern.feed_version_id,
+            pattern_id: pattern.pattern_id,
+            gtfs_direction_id: pattern.gtfs_direction_id,
+            next_stop: { ...row.next_stop, ...pattern.stops[1] },
+            ...overrides,
+          },
+        ],
+      },
+    });
   }
 
   function stubOperationalDirections() {
     const outbound = {
-      ...TEST_LINES[0], id: 17, database_id: 17, code: '1016-10', name: 'Sentido A',
-      direction: 1 as const, sptrans_id: 831, destination: 'Destino de cadastro A',
+      ...TEST_LINES[0],
+      id: 17,
+      database_id: 17,
+      code: '1016-10',
+      name: 'Sentido A',
+      direction: 1 as const,
+      sptrans_id: 831,
+      destination: 'Destino de cadastro A',
       expected_destination: 'Destino orientado A',
     };
     const inbound = {
-      ...outbound, id: 208, database_id: 208, name: 'Sentido B', direction: 2 as const,
-      sptrans_id: 33599, expected_destination: null, destination: 'Destino de cadastro B',
+      ...outbound,
+      id: 208,
+      database_id: 208,
+      name: 'Sentido B',
+      direction: 2 as const,
+      sptrans_id: 33599,
+      expected_destination: null,
+      destination: 'Destino de cadastro B',
       buses: [],
     };
     lines.getById.mockImplementation((id: number) => of(id === inbound.id ? inbound : outbound));
-    realtime.getBuses.mockImplementation((id: number) => of(id === inbound.id ? [] : outbound.buses));
+    realtime.getBuses.mockImplementation((id: number) =>
+      of(id === inbound.id ? [] : outbound.buses),
+    );
     gtfs.getOperational.mockImplementation((id: number) => {
       const line = id === inbound.id ? inbound : outbound;
       const { data } = operational(id);
-      return of(OperationalJourneyPatternsResponseSchema.parse({ data: {
-        ...data,
-        line: { id, code: line.code, sptrans_line_id: line.sptrans_id, sptrans_direction: line.direction },
-        ...(line === inbound && {
-          status: 'unavailable', reason: 'no_active_confirmed_pattern', patterns: [],
+      return of(
+        OperationalJourneyPatternsResponseSchema.parse({
+          data: {
+            ...data,
+            line: {
+              id,
+              code: line.code,
+              sptrans_line_id: line.sptrans_id,
+              sptrans_direction: line.direction,
+            },
+            ...(line === inbound && {
+              status: 'unavailable',
+              reason: 'no_active_confirmed_pattern',
+              patterns: [],
+            }),
+          },
         }),
-      } }));
+      );
     });
     return { outbound, inbound };
   }
 
   it('alternates both senses on demand using the resolved IDs, including a sense without vehicles or GTFS', async () => {
     const { outbound, inbound } = stubOperationalDirections();
-    lines.resolveLineDirection.mockReturnValueOnce(of(inbound.id)).mockReturnValueOnce(of(outbound.id));
+    lines.resolveLineDirection
+      .mockReturnValueOnce(of(inbound.id))
+      .mockReturnValueOnce(of(outbound.id));
     const fixture = render(false, false, outbound.id);
     const component = fixture.componentInstance;
     const host: HTMLElement = fixture.nativeElement;
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockImplementation(async (commands) => {
-      params.next(convertToParamMap({ id: String(commands[1]) }));
-      return true;
-    });
+    const navigate = vi
+      .spyOn(TestBed.inject(Router), 'navigate')
+      .mockImplementation(async (commands) => {
+        params.next(convertToParamMap({ id: String(commands[1]) }));
+        return true;
+      });
     const destination = () => host.querySelector<HTMLButtonElement>('.line-destination');
     expect(destination()?.textContent?.trim()).toBe(outbound.expected_destination);
     expect(destination()?.disabled).toBe(false);
@@ -217,7 +262,10 @@ describe('Automatic official line journeys', () => {
 
     component.selectBus(component.validBuses()[0].prefix);
     fixture.detectChanges();
-    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(outbound.id);
+    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(
+      outbound.id,
+      component.validBuses()[0].prefix,
+    );
     expect(component.stopProgress.reason()).toBe('no_eligible_pattern');
     expect(host.querySelector('app-vehicle-telemetry')).not.toBeNull();
     const switching = vi.spyOn(component, 'switchDirection');
@@ -227,7 +275,8 @@ describe('Automatic official line journeys', () => {
 
     expect(navigate).toHaveBeenCalledExactlyOnceWith(['/lines', inbound.id]);
     expect(lines.resolveLineDirection).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ id: outbound.id, code: outbound.code, sptransId: 831 }), 2,
+      expect.objectContaining({ id: outbound.id, code: outbound.code, sptransId: 831 }),
+      2,
     );
     expect(component.line()?.sptrans_id).toBe(inbound.sptrans_id);
     expect(host.querySelector('h1')?.textContent).toBe(inbound.name);
@@ -244,10 +293,12 @@ describe('Automatic official line journeys', () => {
     await switching.mock.results[1].value;
     fixture.detectChanges();
     expect(lines.resolveLineDirection).toHaveBeenLastCalledWith(
-      expect.objectContaining({ id: inbound.id, code: inbound.code, sptransId: 33599 }), 1,
+      expect.objectContaining({ id: inbound.id, code: inbound.code, sptransId: 33599 }),
+      1,
     );
     expect(navigate.mock.calls.map(([commands]) => commands)).toEqual([
-      ['/lines', inbound.id], ['/lines', outbound.id],
+      ['/lines', inbound.id],
+      ['/lines', outbound.id],
     ]);
     expect(component.line()?.sptrans_id).toBe(outbound.sptrans_id);
     expect(component.selectedBus()).toBeNull();
@@ -297,21 +348,26 @@ describe('Automatic official line journeys', () => {
     expect(component.line()?.sptrans_id).toBe(inbound.sptrans_id);
   });
 
-  it.each([false, true])('keeps the destination when resolution is unavailable (HTTP error=%s)', async (fails) => {
-    const { outbound } = stubOperationalDirections();
-    lines.resolveLineDirection.mockReturnValueOnce(fails
-      ? throwError(() => new HttpErrorResponse({ status: 503 }))
-      : of(null));
-    const fixture = render(false, false, outbound.id);
-    const component = fixture.componentInstance;
-    const host: HTMLElement = fixture.nativeElement;
-    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(false);
-    await component.switchDirection();
-    fixture.detectChanges();
-    expect(host.querySelector('.line-destination')?.textContent?.trim()).toBe(outbound.expected_destination);
-    expect(navigate).not.toHaveBeenCalled();
-    expect(component.line()?.sptrans_id).toBe(outbound.sptrans_id);
-  });
+  it.each([false, true])(
+    'keeps the destination when resolution is unavailable (HTTP error=%s)',
+    async (fails) => {
+      const { outbound } = stubOperationalDirections();
+      lines.resolveLineDirection.mockReturnValueOnce(
+        fails ? throwError(() => new HttpErrorResponse({ status: 503 })) : of(null),
+      );
+      const fixture = render(false, false, outbound.id);
+      const component = fixture.componentInstance;
+      const host: HTMLElement = fixture.nativeElement;
+      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(false);
+      await component.switchDirection();
+      fixture.detectChanges();
+      expect(host.querySelector('.line-destination')?.textContent?.trim()).toBe(
+        outbound.expected_destination,
+      );
+      expect(navigate).not.toHaveBeenCalled();
+      expect(component.line()?.sptrans_id).toBe(outbound.sptrans_id);
+    },
+  );
 
   it.each([
     { circular: true, sl: 1 },
@@ -321,12 +377,19 @@ describe('Automatic official line journeys', () => {
     const { outbound } = stubOperationalDirections();
     lines.getById.mockReturnValueOnce(of({ ...outbound, circular }));
     const { data } = operational(outbound.id);
-    gtfs.getOperational.mockReturnValueOnce(of({
-      data: {
-        ...data,
-        line: { ...data.line, code: outbound.code, sptrans_line_id: outbound.sptrans_id, sptrans_direction: sl },
-      },
-    }));
+    gtfs.getOperational.mockReturnValueOnce(
+      of({
+        data: {
+          ...data,
+          line: {
+            ...data.line,
+            code: outbound.code,
+            sptrans_line_id: outbound.sptrans_id,
+            sptrans_direction: sl,
+          },
+        },
+      }),
+    );
     const fixture = render(false, false, outbound.id);
     const host: HTMLElement = fixture.nativeElement;
     const destination = host.querySelector<HTMLButtonElement>('.line-destination');
@@ -335,101 +398,138 @@ describe('Automatic official line journeys', () => {
     expect(lines.resolveLineDirection).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('keeps diagnostics out of the passenger page in production=%s', (production) => {
-    const fixture = render(true, production, 14);
-    const component = fixture.componentInstance;
-    component.selectBus(component.validBuses()[0].prefix);
-    component.mapExpanded.set(true);
-    fixture.detectChanges();
-    const host: HTMLElement = fixture.nativeElement;
-    expect(localStorage.getItem(preferenceKey)).toBe('true');
-    expect(host.querySelector('.published-preview-toggle, .gtfs-diagnostics, .published-preview-stops')).toBeNull();
-    expect(host.textContent).not.toMatch(/Visualizar GTFS|Prévia GTFS|ambiguous_gtfs_preview_candidate|Linha interna/);
-    expect(gtfs.getOperational).toHaveBeenCalledExactlyOnceWith(14);
-    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(14);
-    expect(gtfs.getLinePreview).not.toHaveBeenCalled();
-    expect(gtfs.getPreview).not.toHaveBeenCalled();
-    expect(stopProgress.getPreview).not.toHaveBeenCalled();
-  });
+  it.each([false, true])(
+    'keeps diagnostics out of the passenger page in production=%s',
+    (production) => {
+      const fixture = render(true, production, 14);
+      const component = fixture.componentInstance;
+      component.selectBus(component.validBuses()[0].prefix);
+      component.mapExpanded.set(true);
+      fixture.detectChanges();
+      const host: HTMLElement = fixture.nativeElement;
+      expect(localStorage.getItem(preferenceKey)).toBe('true');
+      expect(
+        host.querySelector(
+          '.published-preview-toggle, .gtfs-diagnostics, .published-preview-stops',
+        ),
+      ).toBeNull();
+      expect(host.textContent).not.toMatch(
+        /Visualizar GTFS|Prévia GTFS|ambiguous_gtfs_preview_candidate|Linha interna/,
+      );
+      expect(gtfs.getOperational).toHaveBeenCalledExactlyOnceWith(14);
+      expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(
+        14,
+        component.validBuses()[0].prefix,
+      );
+      expect(gtfs.getLinePreview).not.toHaveBeenCalled();
+      expect(gtfs.getPreview).not.toHaveBeenCalled();
+      expect(stopProgress.getPreview).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     { id: 17, code: '1016-10', cl: 831, sl: 1, count: 3 },
     { id: 18, code: '1016-10', cl: 33599, sl: 2, count: 4 },
     { id: 1750, code: '6L01-10', cl: 33939, sl: 2, count: 53 },
     { id: 14, code: '1014-10', cl: 35377, sl: 2, count: 40, derived: true },
-  ])('keeps ordered occurrences for line $id while withholding ambiguous GTFS map layers', async (scenario) => {
-    const { id, code, cl, sl, count, derived } = scenario;
-    const base = operationalJourneyFixture().data.patterns[0];
-    const line = { id, code, sptrans_line_id: cl, sptrans_direction: sl };
-    // Synthetic coordinates and labels, with 1750 identity and occurrence count from the report.
-    const stops = Array.from({ length: count }, (_, index) => ({
-      ...base.stops[index % base.stops.length], name: `Ponto ${index + 1}`, pattern_sequence: index + 1,
-    }));
-    const response = OperationalJourneyPatternsResponseSchema.parse({ data: {
-      contract_version: 1,
-      line,
-      status: 'available',
-      reason: null,
-      patterns: [{
-        ...base,
-        route_id: id === 1750 ? 863 : base.route_id,
-        feed_version_id: id === 1750 ? 1 : derived ? 2 : base.feed_version_id,
-        pattern_id: id === 1750 ? 1477 : derived ? 4513 : base.pattern_id,
-        variant_id: id === 1750 ? 1477 : derived ? 4513 : base.variant_id,
-        shape_id: id === 1750 ? 903 : base.shape_id,
-        ...(derived && { is_derived: true, derived_pattern_code: '3.2', source_feed_version_id: 1, parent_pattern_id: 3 }),
-        stops,
-        origin: stops[0],
-        destination: stops[stops.length - 1],
-      }],
-    } });
-    const pattern = response.data.patterns[0];
-    gtfs.getOperational.mockReturnValueOnce(of(response));
-    lines.getById.mockReturnValueOnce(of({ ...TEST_LINES[0], id, database_id: id, code, sptrans_id: cl, direction: sl }));
-    const fixture = render(false, false, id);
-    const component = fixture.componentInstance;
-    const host: HTMLElement = fixture.nativeElement;
-    const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
-    const renderedStops = () => Array.from(host.querySelectorAll('.journey-stop-content h3'), (node) => node.textContent);
-    const expectedStops = stops.map((stop) => stop.name);
-    expect(component.staticJourneyPattern()).toBe(pattern);
-    expect(map.journeyPattern()).toBeNull();
-    expect(renderedStops()).toEqual(expectedStops);
-    expect(lines.resolveLineDirection).not.toHaveBeenCalled();
-    expect(stopProgress.getOperational).not.toHaveBeenCalled();
-
-    const bus = component.validBuses()[0];
-    stopProgress.getOperational.mockReturnValueOnce(of(progressFor(id, bus.prefix, pattern, {
-      sptrans_line_id: cl,
-      sptrans_direction: sl === 1 ? 1 : 2,
-      match_status: 'ambiguous',
-    })));
-    map.selectedBusChange.emit(bus.prefix);
-    fixture.detectChanges();
-    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(id);
-    expect(component.staticJourneyPattern()).toBe(pattern);
-    expect(map.journeyPattern()).toBeNull();
-    expect(renderedStops()).toEqual(expectedStops);
-    expect(host.querySelector('.vehicle-projection, .telemetry-distance')).toBeNull();
-    expect(host.querySelector('.telemetry-metrics strong')?.textContent?.trim()).toBe('—');
-
-    if (id === 1750) {
-      // The service contract tests verify that an empty legacy stops array resolves only an ID.
-      lines.resolveLineDirection.mockReturnValueOnce(of(1749));
-      const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(false);
-      await component.switchDirection();
-      fixture.detectChanges();
-      expect(lines.resolveLineDirection).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ id: 1750, sptransId: 33939 }), 1,
+  ])(
+    'keeps ordered occurrences for line $id while withholding ambiguous GTFS map layers',
+    async (scenario) => {
+      const { id, code, cl, sl, count, derived } = scenario;
+      const base = operationalJourneyFixture().data.patterns[0];
+      const line = { id, code, sptrans_line_id: cl, sptrans_direction: sl };
+      // Synthetic coordinates and labels, with 1750 identity and occurrence count from the report.
+      const stops = Array.from({ length: count }, (_, index) => ({
+        ...base.stops[index % base.stops.length],
+        name: `Ponto ${index + 1}`,
+        pattern_sequence: index + 1,
+      }));
+      const response = OperationalJourneyPatternsResponseSchema.parse({
+        data: {
+          contract_version: 1,
+          line,
+          status: 'available',
+          reason: null,
+          patterns: [
+            {
+              ...base,
+              route_id: id === 1750 ? 863 : base.route_id,
+              feed_version_id: id === 1750 ? 1 : derived ? 2 : base.feed_version_id,
+              pattern_id: id === 1750 ? 1477 : derived ? 4513 : base.pattern_id,
+              variant_id: id === 1750 ? 1477 : derived ? 4513 : base.variant_id,
+              shape_id: id === 1750 ? 903 : base.shape_id,
+              ...(derived && {
+                is_derived: true,
+                derived_pattern_code: '3.2',
+                source_feed_version_id: 1,
+                parent_pattern_id: 3,
+              }),
+              stops,
+              origin: stops[0],
+              destination: stops[stops.length - 1],
+            },
+          ],
+        },
+      });
+      const pattern = response.data.patterns[0];
+      gtfs.getOperational.mockReturnValueOnce(of(response));
+      lines.getById.mockReturnValueOnce(
+        of({ ...TEST_LINES[0], id, database_id: id, code, sptrans_id: cl, direction: sl }),
       );
-      expect(navigate).toHaveBeenCalledExactlyOnceWith(['/lines', 1749]);
+      const fixture = render(false, false, id);
+      const component = fixture.componentInstance;
+      const host: HTMLElement = fixture.nativeElement;
+      const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
+      const renderedStops = () =>
+        Array.from(host.querySelectorAll('.journey-stop-content h3'), (node) => node.textContent);
+      const expectedStops = stops.map((stop) => stop.name);
       expect(component.staticJourneyPattern()).toBe(pattern);
       expect(map.journeyPattern()).toBeNull();
       expect(renderedStops()).toEqual(expectedStops);
-    }
-    expect(lines.getStops).not.toHaveBeenCalled();
-    expect(gtfs.getLinePreview).not.toHaveBeenCalled();
-  });
+      expect(lines.resolveLineDirection).not.toHaveBeenCalled();
+      expect(stopProgress.getOperational).not.toHaveBeenCalled();
+
+      const bus = component.validBuses()[0];
+      stopProgress.getOperational.mockReturnValueOnce(
+        of(
+          progressFor(id, bus.prefix, pattern, {
+            sptrans_line_id: cl,
+            sptrans_direction: sl === 1 ? 1 : 2,
+            match_status: 'ambiguous',
+          }),
+        ),
+      );
+      map.selectedBusChange.emit(bus.prefix);
+      fixture.detectChanges();
+      expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(
+        id,
+        component.validBuses()[0].prefix,
+      );
+      expect(component.staticJourneyPattern()).toBe(pattern);
+      expect(map.journeyPattern()).toBeNull();
+      expect(renderedStops()).toEqual(expectedStops);
+      expect(host.querySelector('.vehicle-projection, .telemetry-distance')).toBeNull();
+      expect(host.querySelector('.telemetry-metrics strong')?.textContent?.trim()).toBe('—');
+
+      if (id === 1750) {
+        // The service contract tests verify that an empty legacy stops array resolves only an ID.
+        lines.resolveLineDirection.mockReturnValueOnce(of(1749));
+        const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(false);
+        await component.switchDirection();
+        fixture.detectChanges();
+        expect(lines.resolveLineDirection).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ id: 1750, sptransId: 33939 }),
+          1,
+        );
+        expect(navigate).toHaveBeenCalledExactlyOnceWith(['/lines', 1749]);
+        expect(component.staticJourneyPattern()).toBe(pattern);
+        expect(map.journeyPattern()).toBeNull();
+        expect(renderedStops()).toEqual(expectedStops);
+      }
+      expect(lines.getStops).not.toHaveBeenCalled();
+      expect(gtfs.getLinePreview).not.toHaveBeenCalled();
+    },
+  );
 
   it('loads automatically using the operational request identity without technical forms or OSRM', () => {
     const fixture = render();
@@ -476,9 +576,9 @@ describe('Automatic official line journeys', () => {
         const pattern = component.journeys.patterns().find((item) => item.pattern_id === patternId);
         if (!pattern) throw new Error('Missing expected pattern');
         const host: HTMLElement = fixture.nativeElement;
-        const option = Array.from(host.querySelectorAll<HTMLButtonElement>('.journey-option[aria-pressed]')).find(
-          (button) => button.value === component.journeys.key(pattern),
-        );
+        const option = Array.from(
+          host.querySelectorAll<HTMLButtonElement>('.journey-option[aria-pressed]'),
+        ).find((button) => button.value === component.journeys.key(pattern));
         expect(option).toBeDefined();
         option?.click();
         fixture.detectChanges();
@@ -548,7 +648,10 @@ describe('Automatic official line journeys', () => {
     });
     component.selectBus(bus.prefix);
     fixture.detectChanges();
-    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(1);
+    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(
+      1,
+      component.validBuses()[0].prefix,
+    );
     expect(stopProgress.getPreview).not.toHaveBeenCalled();
     expect(component.selectedProgress()).toMatchObject({
       operational_line_id: 1,
@@ -632,8 +735,11 @@ describe('Automatic official line journeys', () => {
     expect(stopProgress.getOperational).not.toHaveBeenCalled();
     component.selectBus(component.validBuses()[0].prefix);
     fixture.detectChanges();
-    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(736);
-    expect(stopProgress.getOperational).not.toHaveBeenCalledWith(33859);
+    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(
+      736,
+      component.validBuses()[0].prefix,
+    );
+    expect(stopProgress.getOperational).not.toHaveBeenCalledWith(33859, expect.any(String));
     expect(stopProgress.getPreview).not.toHaveBeenCalled();
     // A legitimate unavailable progress RESPONSE is distinct from no request.
     expect(component.stopProgress.error()).toBeNull();
@@ -724,7 +830,10 @@ describe('Automatic official line journeys', () => {
     expect(component.mapJourneyPattern()).toBeNull();
     expect(component.staticJourneyPattern()?.pattern_id).toBe(618);
     expect(component.selectedProgress()).toBeNull();
-    expect(stopProgress.getOperational.mock.calls).toEqual([[1], [736]]);
+    expect(stopProgress.getOperational.mock.calls).toEqual([
+      [1, bus.prefix],
+      [736, component.validBuses()[0].prefix],
+    ]);
     expect(stopProgress.getPreview).not.toHaveBeenCalled();
   });
 
@@ -809,49 +918,54 @@ describe('Automatic official line journeys', () => {
     expect(host.querySelector('.line-updated')?.textContent).toContain('Consultando posições');
   });
 
-  it.each([0, 1, 2, 5])('keeps the destination and renders a pattern picker when %s patterns require a choice', (count) => {
-    const response = operational(146);
-    const first = response.data.patterns[0];
-    const patterns = Array.from({ length: count }, (_, index) => ({
-      ...first,
-      pattern_id: first.pattern_id + index,
-      variant_id: first.variant_id + index,
-      headsign: `Test journey ${index + 1}`,
-    }));
-    gtfs.getOperational.mockReturnValueOnce(
-      of({
-        data: {
-          ...response.data,
-          status: count ? 'available' : 'unavailable',
-          reason: count ? null : 'no_active_confirmed_pattern',
-          patterns,
-        },
-      }),
-    );
-    const fixture = render();
-    const component = fixture.componentInstance;
-    const host: HTMLElement = fixture.nativeElement;
-    const options = host.querySelectorAll<HTMLButtonElement>('.journey-option[aria-pressed]');
-    expect(host.querySelector('.line-destination')?.textContent?.trim()).toBe(TEST_LINES[0].destination);
-    expect(options).toHaveLength(count > 1 ? count : 0);
-    expect(host.querySelector('.journey-picker select')).toBeNull();
-    expect(host.querySelector('.journey-picker')?.getAttribute('role')).toBe('group');
-    if (count > 1) {
-      expect(options[0].getAttribute('aria-pressed')).toBe('true');
-      expect(options[count - 1].textContent?.trim()).toBe(`Test journey ${count}`);
-      options[count - 1].click();
-      fixture.detectChanges();
-      expect(component.previewPattern()?.pattern_id).toBe(patterns[count - 1].pattern_id);
-      expect(options[count - 1].value).toBe(component.journeys.key(patterns[count - 1]));
-      const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
-      expect(map.journeyPattern()).toBeNull();
-      expect(map.routePoints()).toEqual([]);
-      expect(host.querySelector('.journey-picker')?.textContent).not.toMatch(
-        /Ida|Volta|direção 0|direção 1/i,
+  it.each([0, 1, 2, 5])(
+    'keeps the destination and renders a pattern picker when %s patterns require a choice',
+    (count) => {
+      const response = operational(146);
+      const first = response.data.patterns[0];
+      const patterns = Array.from({ length: count }, (_, index) => ({
+        ...first,
+        pattern_id: first.pattern_id + index,
+        variant_id: first.variant_id + index,
+        headsign: `Test journey ${index + 1}`,
+      }));
+      gtfs.getOperational.mockReturnValueOnce(
+        of({
+          data: {
+            ...response.data,
+            status: count ? 'available' : 'unavailable',
+            reason: count ? null : 'no_active_confirmed_pattern',
+            patterns,
+          },
+        }),
       );
-    }
-    expect(lines.getRoutePath).not.toHaveBeenCalled();
-  });
+      const fixture = render();
+      const component = fixture.componentInstance;
+      const host: HTMLElement = fixture.nativeElement;
+      const options = host.querySelectorAll<HTMLButtonElement>('.journey-option[aria-pressed]');
+      expect(host.querySelector('.line-destination')?.textContent?.trim()).toBe(
+        TEST_LINES[0].destination,
+      );
+      expect(options).toHaveLength(count > 1 ? count : 0);
+      expect(host.querySelector('.journey-picker select')).toBeNull();
+      expect(host.querySelector('.journey-picker')?.getAttribute('role')).toBe('group');
+      if (count > 1) {
+        expect(options[0].getAttribute('aria-pressed')).toBe('true');
+        expect(options[count - 1].textContent?.trim()).toBe(`Test journey ${count}`);
+        options[count - 1].click();
+        fixture.detectChanges();
+        expect(component.previewPattern()?.pattern_id).toBe(patterns[count - 1].pattern_id);
+        expect(options[count - 1].value).toBe(component.journeys.key(patterns[count - 1]));
+        const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
+        expect(map.journeyPattern()).toBeNull();
+        expect(map.routePoints()).toEqual([]);
+        expect(host.querySelector('.journey-picker')?.textContent).not.toMatch(
+          /Ida|Volta|direção 0|direção 1/i,
+        );
+      }
+      expect(lines.getRoutePath).not.toHaveBeenCalled();
+    },
+  );
 
   it('never activates local preview in production or for another line', () => {
     render(true, true, 1);
@@ -909,7 +1023,9 @@ describe('Automatic official line journeys', () => {
   it('keeps GPS and telemetry when an associated pattern has no geometry', () => {
     const response = operational(146);
     const pattern = response.data.patterns[0];
-    response.data.patterns = [{ ...pattern, geometry_status: 'unavailable', geometry: null, bbox: null }];
+    response.data.patterns = [
+      { ...pattern, geometry_status: 'unavailable', geometry: null, bbox: null },
+    ];
     gtfs.getOperational.mockReturnValueOnce(of(response));
     const fixture = render();
     const component = fixture.componentInstance;
@@ -1010,8 +1126,9 @@ describe('Automatic official line journeys', () => {
     expect(host.querySelector('.gtfs-stops-section')).not.toBeNull();
     expect(host.querySelector<HTMLDetailsElement>('.journey-dropdown')?.open).toBe(true);
     expect(map.journeyPattern()).toBe(pattern);
-    expect(Array.from(host.querySelectorAll('.journey-stop-content h3'), (node) => node.textContent))
-      .toEqual(pattern.stops.slice(1).map((stop) => stop.name));
+    expect(
+      Array.from(host.querySelectorAll('.journey-stop-content h3'), (node) => node.textContent),
+    ).toEqual(pattern.stops.slice(1).map((stop) => stop.name));
     expect(host.querySelector('#bus-journey-context strong')?.textContent).toBe(
       'Prefixo ' + component.selectedBus()?.prefix,
     );
@@ -1049,29 +1166,36 @@ describe('Automatic official line journeys', () => {
     { scenario: 'sem pattern no progresso', overrides: { pattern_id: null } },
     { scenario: 'sem horário no progresso', overrides: { observed_at: null } },
   ];
-  it.each(incompatibleProgress)('withholds map layers and keeps static stops for progress $scenario', ({ overrides }) => {
-    lines.getById.mockReturnValueOnce(of({ ...TEST_LINES[0], sptrans_id: 999 }));
-    const fixture = render();
-    const component = fixture.componentInstance;
-    const host: HTMLElement = fixture.nativeElement;
-    const bus = component.validBuses()[0];
-    const pattern = component.previewPattern();
-    if (!pattern) throw new Error('Missing operational pattern');
-    stopProgress.getOperational.mockReturnValueOnce(of(progressFor(146, bus.prefix, pattern, {
-      ...overrides,
-      confidence_reason: 'diagnostic_reason_must_stay_private',
-    })));
+  it.each(incompatibleProgress)(
+    'withholds map layers and keeps static stops for progress $scenario',
+    ({ overrides }) => {
+      lines.getById.mockReturnValueOnce(of({ ...TEST_LINES[0], sptrans_id: 999 }));
+      const fixture = render();
+      const component = fixture.componentInstance;
+      const host: HTMLElement = fixture.nativeElement;
+      const bus = component.validBuses()[0];
+      const pattern = component.previewPattern();
+      if (!pattern) throw new Error('Missing operational pattern');
+      stopProgress.getOperational.mockReturnValueOnce(
+        of(
+          progressFor(146, bus.prefix, pattern, {
+            ...overrides,
+            confidence_reason: 'diagnostic_reason_must_stay_private',
+          }),
+        ),
+      );
 
-    host.querySelector<HTMLButtonElement>('.vehicle-card')?.click();
-    fixture.detectChanges();
-    const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
-    expect(map.selectedBusPrefix()).toBe(bus.prefix);
-    expect(map.buses()).toBe(component.buses());
-    expect(map.journeyPattern()).toBeNull();
-    expect(host.querySelectorAll('.gtfs-pattern-stops li')).toHaveLength(pattern.stops.length);
-    expect(host.querySelector('.vehicle-projection')).toBeNull();
-    expect(host.textContent).not.toContain('diagnostic_reason_must_stay_private');
-  });
+      host.querySelector<HTMLButtonElement>('.vehicle-card')?.click();
+      fixture.detectChanges();
+      const map = fixture.debugElement.query(By.directive(StubMap)).injector.get(StubMap);
+      expect(map.selectedBusPrefix()).toBe(bus.prefix);
+      expect(map.buses()).toBe(component.buses());
+      expect(map.journeyPattern()).toBeNull();
+      expect(host.querySelectorAll('.gtfs-pattern-stops li')).toHaveLength(pattern.stops.length);
+      expect(host.querySelector('.vehicle-projection')).toBeNull();
+      expect(host.textContent).not.toContain('diagnostic_reason_must_stay_private');
+    },
+  );
 
   it('cancels in-flight progress on a direction change and ignores its late response', () => {
     const pending = new Subject<ReturnType<typeof StopProgressResponseSchema.parse>>();
@@ -1231,27 +1355,32 @@ describe('Automatic official line journeys', () => {
     const component = fixture.componentInstance;
     const host: HTMLElement = fixture.nativeElement;
     const [first, second] = component.validBuses();
-    component.selectBus(first.prefix);
-    fixture.detectChanges();
     const raw = projectedStopProgressFixture();
-    component.stopProgress.vehicles.set(
-      StopProgressResponseSchema.parse({
-        data: {
-          ...raw.data,
-          vehicles: [first, second].map((bus, index) => ({
-            ...raw.data.vehicles[0],
-            operational_line_id: 146,
-            vehicle_prefix: bus.prefix,
-            observed_at: new Date().toISOString(),
-            upcoming_stops: raw.data.vehicles[0].upcoming_stops.map((stop) => ({
-              ...stop,
-              eta_status: 'available',
-              eta_minutes: index ? 0 : 5,
-            })),
+    const progress = StopProgressResponseSchema.parse({
+      data: {
+        ...raw.data,
+        vehicles: [first, second].map((bus, index) => ({
+          ...raw.data.vehicles[0],
+          operational_line_id: 146,
+          vehicle_prefix: bus.prefix,
+          observed_at: new Date().toISOString(),
+          upcoming_stops: raw.data.vehicles[0].upcoming_stops.map((stop) => ({
+            ...stop,
+            eta_status: 'available',
+            eta_minutes: index ? 0 : 5,
           })),
+        })),
+      },
+    });
+    stopProgress.getOperational.mockImplementation((_lineId: number, prefix: string) =>
+      of({
+        data: {
+          ...progress.data,
+          vehicles: progress.data.vehicles.filter((row) => row.vehicle_prefix === prefix),
         },
-      }).data.vehicles,
+      }),
     );
+    component.selectBus(first.prefix);
     fixture.detectChanges();
     expect(
       Array.from(host.querySelectorAll('.vehicle-card'), (button) => button.textContent?.trim()),
@@ -1274,11 +1403,16 @@ describe('Automatic official line journeys', () => {
     cards[2].click();
     fixture.detectChanges();
     expect(host.querySelector('.telemetry-metrics strong')?.textContent?.trim()).toBe('—');
-    expect(stopProgress.getOperational).toHaveBeenCalledTimes(1);
+    expect(stopProgress.getOperational.mock.calls).toEqual(
+      component
+        .validBuses()
+        .slice(0, 3)
+        .map((bus) => [146, bus.prefix]),
+    );
     fixture.destroy();
   });
 
-  it('shows candidate progress for the same selected bus from the list or map without extra per-bus calls', () => {
+  it('shows candidate progress for the same selected bus from the list or map using one request per selected prefix', () => {
     const fixture = render();
     const component = fixture.componentInstance;
     const host: HTMLElement = fixture.nativeElement;
@@ -1338,14 +1472,21 @@ describe('Automatic official line journeys', () => {
     expect(host.querySelector('#bus-journey-context')?.textContent).toContain(
       'Próxima parada não identificada',
     );
-    expect(stopProgress.getOperational).toHaveBeenCalledTimes(1);
+    expect(stopProgress.getOperational).toHaveBeenLastCalledWith(
+      146,
+      component.validBuses()[1].prefix,
+    );
     map.selectedBusChange.emit(bus.prefix);
     fixture.detectChanges();
     expect(maps.map((item) => item.journeyPattern())).toEqual([pattern, pattern]);
     expect(host.querySelector('#bus-journey-context')?.textContent).toContain(
       'Próxima parada: ' + stop.name,
     );
-    expect(stopProgress.getOperational).toHaveBeenCalledTimes(1);
+    expect(stopProgress.getOperational.mock.calls).toEqual([
+      [146, bus.prefix],
+      [146, component.validBuses()[1].prefix],
+      [146, bus.prefix],
+    ]);
     realtime.getBuses.mockReturnValueOnce(of([{ ...bus, lat: bus.lat + 0.0001 }]));
     component.loadBuses(146);
     fixture.detectChanges();
@@ -1437,22 +1578,25 @@ describe('Automatic official line journeys', () => {
     const stop = host.querySelector<HTMLDetailsElement>('.stop-dropdown');
     stop?.querySelector('summary')?.click();
     const refreshedAt = Date.parse(observation) + 10000;
-    stopProgress.getOperational.mockReturnValueOnce(
-      of({
-        data: {
-          ...progress.data,
-          vehicles: progress.data.vehicles.map((row) => ({
-            ...row,
-            observed_at: new Date(refreshedAt).toISOString(),
-            progress_fraction: 0.5,
-            remaining_distance_m: 420,
-            upcoming_stops: row.upcoming_stops?.map((upcoming, index) => ({
-              ...upcoming,
-              distance_remaining_m: index ? 953 : 420,
-            })),
+    const refreshedProgress = {
+      data: {
+        ...progress.data,
+        vehicles: progress.data.vehicles.map((row) => ({
+          ...row,
+          observed_at: new Date(refreshedAt).toISOString(),
+          progress_fraction: 0.5,
+          remaining_distance_m: 420,
+          upcoming_stops: row.upcoming_stops?.map((upcoming, index) => ({
+            ...upcoming,
+            distance_remaining_m: index ? 953 : 420,
           })),
-        },
-      }),
+        })),
+      },
+    };
+    stopProgress.getOperational.mockImplementation((_lineId: number, prefix: string) =>
+      of(
+        prefix === first.prefix ? refreshedProgress : { data: { ...progress.data, vehicles: [] } },
+      ),
     );
     realtime.getBuses.mockReturnValueOnce(of([{ ...first, lat: first.lat + 0.0001 }, second]));
     const clock = vi.spyOn(Date, 'now').mockReturnValue(refreshedAt);
@@ -1494,7 +1638,12 @@ describe('Automatic official line journeys', () => {
     expect(map.journeyPattern()).toBe(pattern);
     expect(host.querySelector('.telemetry-distance')?.textContent).toBe('420 m');
     expect(host.querySelectorAll('.stop-distance')).toHaveLength(2);
-    expect(stopProgress.getOperational).toHaveBeenCalledTimes(2);
+    expect(stopProgress.getOperational.mock.calls).toEqual([
+      [146, first.prefix],
+      [146, first.prefix],
+      [146, second.prefix],
+      [146, first.prefix],
+    ]);
     fixture.destroy();
   });
 
