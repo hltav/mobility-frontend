@@ -7,13 +7,13 @@ import {
   OnInit,
   computed,
   effect,
-  untracked,
   inject,
   signal,
+  untracked,
   viewChild,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Router, ActivatedRoute } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import {
   EMPTY,
   Subscription,
@@ -26,27 +26,27 @@ import {
   switchMap,
   takeUntil,
 } from 'rxjs';
-import { BusLine } from '../../core/schemas/bus-line.schema';
 import { LineStop } from '../../core/schemas/bus-line-service.schema';
+import { BusLine } from '../../core/schemas/bus-line.schema';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
 import { BusLinesService } from '../../core/services/bus-lines.service';
 import { FavoritesService } from '../../core/services/favorites.service';
-import { ThemeService } from '../../core/services/theme.service';
 import { RealtimeService } from '../../core/services/real-time.service';
-import { MapComponent, MapPoint } from '../../shared/components/map/map.component';
+import { ThemeService } from '../../core/services/theme.service';
 import { IconComponent } from '../../shared/components/icon/icon.component';
+import { MapComponent, MapPoint } from '../../shared/components/map/map.component';
 import { ToastService } from '../../shared/services/toast.service';
-import { VehicleTelemetryComponent } from './vehicle-telemetry.component';
-import { vehicleEtaMinutes } from './vehicle-eta-presentation';
 import { displayStopDistance } from './journey-stop-presentation';
-import { JourneyStopsComponent } from './journey-stops.component';
 import { StopGpsFix } from './journey-stop-reference';
+import { JourneyStopsComponent } from './journey-stops.component';
 import { LineJourneyPatterns } from './line-journey-patterns';
 import {
   LineStopProgress,
   selectedStopProgress,
   stopProgressPresentation,
 } from './line-stop-progress';
+import { vehicleEtaMinutes } from './vehicle-eta-presentation';
+import { VehicleTelemetryComponent } from './vehicle-telemetry.component';
 
 interface OppositeDirection {
   id: number;
@@ -100,25 +100,24 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
     () => {
       const line = this.popupLine();
       const identity = this.journeys.lineIdentity();
+      if (!line || line.circular) return null;
       if (
-        !line ||
-        line.circular ||
-        !identity ||
-        line.database_id !== identity.id ||
-        line.code !== identity.code ||
-        !Number.isSafeInteger(identity.sptrans_line_id) ||
-        identity.sptrans_line_id <= 0 ||
-        (line.sptrans_id != null && line.sptrans_id !== identity.sptrans_line_id) ||
-        (line.direction != null && line.direction !== identity.sptrans_direction)
+        identity &&
+        (line.database_id !== identity.id ||
+          line.code !== identity.code ||
+          (line.sptrans_id != null && line.sptrans_id !== identity.sptrans_line_id) ||
+          (line.direction != null && line.direction !== identity.sptrans_direction))
       )
         return null;
-      const currentDirection = identity.sptrans_direction;
+      const sptransId = identity ? identity.sptrans_line_id : line.sptrans_id;
+      const currentDirection = identity ? identity.sptrans_direction : line.direction;
+      if (sptransId == null || !Number.isSafeInteger(sptransId) || sptransId <= 0) return null;
       if (currentDirection !== 1 && currentDirection !== 2) return null;
 
       return {
-        id: identity.id,
-        code: identity.code,
-        sptransId: identity.sptrans_line_id,
+        id: line.database_id,
+        code: line.code,
+        sptransId,
         direction: currentDirection === 1 ? 2 : 1,
       };
     },
@@ -286,10 +285,16 @@ export class LineDetailsComponent implements OnInit, OnDestroy {
       const pattern = this.previewPattern();
       const selected = this.selectedBus();
       const refresh = this.lastUpdated()?.getTime() ?? 0;
+
       untracked(() =>
         this.stopProgress.load(
           lineId != null && pattern && selected
-            ? { lineId, vehiclePrefix: selected.prefix, pattern, source: 'operational' }
+            ? {
+                lineId,
+                vehiclePrefix: selected.prefix,
+                pattern,
+                source: 'operational',
+              }
             : null,
           refresh,
         ),

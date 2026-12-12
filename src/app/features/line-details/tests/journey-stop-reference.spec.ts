@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { emptyStopReference, updateStopReference } from './journey-stop-reference';
+import { emptyStopReference, updateStopReference } from '../journey-stop-reference';
 
 const stops = Array.from({ length: 20 }, (_, index) => ({
   id: index + 1,

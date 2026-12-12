@@ -1,8 +1,8 @@
-import { OperationalJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
-import { StopProgressResponseSchema } from '../../core/schemas/stop-progress.schema';
-import { operationalJourneyFixture } from '../../../testing/fixtures/journey-pattern.fixture';
-import { projectedStopProgressFixture } from '../../../testing/fixtures/stop-progress.fixture';
-import { journeyVehicleSegment, upcomingJourneyDistances } from './journey-vehicle-progress';
+import { operationalJourneyFixture } from '../../../../testing/fixtures/journey-pattern.fixture';
+import { projectedStopProgressFixture } from '../../../../testing/fixtures/stop-progress.fixture';
+import { OperationalJourneyPatternsResponseSchema } from '../../../core/schemas/journey-pattern.schema';
+import { StopProgressResponseSchema } from '../../../core/schemas/stop-progress.schema';
+import { journeyVehicleSegment, upcomingJourneyDistances } from '../journey-vehicle-progress';
 
 const pattern = () =>
   OperationalJourneyPatternsResponseSchema.parse(operationalJourneyFixture()).data.patterns[0];

@@ -73,7 +73,7 @@ export class HomeLineMap {
             this.journeyState.set(data.status);
             this.journeyMessage.set(
               data.status === 'unavailable'
-                ? 'Percurso GTFS indisponível: requer publicação ativa e vínculo confirmado.'
+                ? 'Nenhum percurso GTFS operacional confirmado para esta linha.'
                 : '',
             );
           },

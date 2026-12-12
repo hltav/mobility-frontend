@@ -1,21 +1,26 @@
 import { TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
-import { StopProgressResponseSchema } from '../../core/schemas/stop-progress.schema';
-import { OperationalJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
-import { StopProgressService } from '../../core/services/stop-progress.service';
-import { operationalJourneyFixture } from '../../../testing/fixtures/journey-pattern.fixture';
+import {
+  localRoute971Fixture,
+  operationalJourneyFixture,
+} from '../../../../testing/fixtures/journey-pattern.fixture';
 import {
   projectedStopProgressFixture,
   stopProgressFixture,
-} from '../../../testing/fixtures/stop-progress.fixture';
-import { localStopProgressPreviewPairs as productionPairs } from '../../core/services/local-journey-preview.config.prod';
-import { PreviewJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
-import { localRoute971Fixture } from '../../../testing/fixtures/journey-pattern.fixture';
+} from '../../../../testing/fixtures/stop-progress.fixture';
+import {
+  OperationalJourneyPatternsResponseSchema,
+  PreviewJourneyPatternsResponseSchema,
+} from '../../../core/schemas/journey-pattern.schema';
+import { StopProgressResponseSchema } from '../../../core/schemas/stop-progress.schema';
+import { localStopProgressPreviewPairs as productionPairs } from '../../../core/services/local-journey-preview.config.prod';
+import { StopProgressService } from '../../../core/services/stop-progress.service';
 import {
   LineStopProgress,
+  ProgressContext,
   selectedStopProgress,
   stopProgressPresentation,
-} from './line-stop-progress';
+} from '../line-stop-progress';
 
 const pattern = () =>
   OperationalJourneyPatternsResponseSchema.parse(operationalJourneyFixture()).data.patterns[0];
@@ -93,15 +98,15 @@ describe('Selected vehicle stop progress', () => {
       providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
     });
     const state = TestBed.inject(LineStopProgress);
-    const context = {
+    const context: ProgressContext = {
       lineId: 7,
-      vehiclePrefix: '1234',
+      vehiclePrefix: stopProgressFixture().data.vehicles[0].vehicle_prefix,
       pattern: pattern(),
-      source: 'operational' as const,
+      source: 'operational',
     };
     state.load(context, 1);
     state.load(context, 1);
-    expect(api.getOperational).toHaveBeenCalledTimes(1);
+    expect(api.getOperational).toHaveBeenCalledExactlyOnceWith(7, context.vehiclePrefix);
     state.load(null, 1);
     expect(pending.observed).toBe(false);
     pending.next(response());
@@ -157,11 +162,11 @@ describe('Selected vehicle stop progress', () => {
       providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
     });
     const state = TestBed.inject(LineStopProgress);
-    const context = {
+    const context: ProgressContext = {
       lineId: 7,
-      vehiclePrefix: '1234',
+      vehiclePrefix: vehicle.vehicle_prefix,
       pattern: pattern(),
-      source: 'operational' as const,
+      source: 'operational',
     };
     state.load(context, 1);
     expect(state.vehicles()[0].upcoming_stops?.[0]?.eta_minutes).toBe(5);
@@ -177,7 +182,8 @@ describe('Selected vehicle stop progress', () => {
     expect(row.remaining_distance_m).toBe(350);
   });
   it('discards the previous direction and its pending response for a repeated prefix', () => {
-    const outbound = response();
+    const outboundFixture = stopProgressFixture();
+    const outbound = StopProgressResponseSchema.parse(outboundFixture);
     const inbound = StopProgressResponseSchema.parse(stopProgressFixture(8));
     const row = inbound.data.vehicles[0];
     row.pattern_id = 902;
@@ -196,11 +202,11 @@ describe('Selected vehicle stop progress', () => {
       providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
     });
     const state = TestBed.inject(LineStopProgress);
-    const outboundContext = {
+    const outboundContext: ProgressContext = {
       lineId: 7,
-      vehiclePrefix: '1234',
+      vehiclePrefix: outboundFixture.data.vehicles[0].vehicle_prefix,
       pattern: pattern(),
-      source: 'operational' as const,
+      source: 'operational',
     };
     const inboundPattern = { ...pattern(), pattern_id: 902, gtfs_direction_id: 1 as const };
     state.load(outboundContext, 1);
@@ -208,7 +214,7 @@ describe('Selected vehicle stop progress', () => {
     state.load(outboundContext, 2);
     expect(previous.observed).toBe(true);
     state.load({ ...outboundContext, lineId: 8, pattern: inboundPattern }, 2);
-    expect(api.getOperational).toHaveBeenLastCalledWith(8, '1234');
+    expect(api.getOperational).toHaveBeenLastCalledWith(8, row.vehicle_prefix);
     expect(previous.observed).toBe(false);
     previous.next(outbound);
     expect(state.vehicles()).toEqual([]);
@@ -216,28 +222,22 @@ describe('Selected vehicle stop progress', () => {
     expect(selectedStopProgress(state.vehicles(), 8, row.vehicle_prefix, inboundPattern)).toBe(row);
   });
   it('allows only configured local feed/pattern/line pairs and ships no production pairs', () => {
-    const api = { getPreview: vi.fn().mockReturnValue(of(response())), getOperational: vi.fn() };
+    const raw = stopProgressFixture(1, 'preview');
+    const preview = StopProgressResponseSchema.parse(raw);
+    const vehiclePrefix = raw.data.vehicles[0].vehicle_prefix;
+    const api = { getPreview: vi.fn().mockReturnValue(of(preview)), getOperational: vi.fn() };
     TestBed.configureTestingModule({
       providers: [LineStopProgress, { provide: StopProgressService, useValue: api }],
     });
     const state = TestBed.inject(LineStopProgress);
     const patterns =
       PreviewJourneyPatternsResponseSchema.parse(localRoute971Fixture()).data.patterns;
-    state.load(
-      { lineId: 1, pattern: patterns[0], source: 'local-preview', vehiclePrefix: '1234' },
-      1,
-    );
+    state.load({ lineId: 1, pattern: patterns[0], source: 'local-preview', vehiclePrefix }, 1);
     expect(api.getPreview).toHaveBeenCalledWith(1, 1655, 1);
-    state.load(
-      { lineId: 1, pattern: patterns[1], source: 'local-preview', vehiclePrefix: '1234' },
-      2,
-    );
+    state.load({ lineId: 1, pattern: patterns[1], source: 'local-preview', vehiclePrefix }, 2);
     expect(api.getPreview).toHaveBeenCalledTimes(1);
     expect(state.vehicles()).toEqual([]);
-    state.load(
-      { lineId: 2, pattern: patterns[1], source: 'local-preview', vehiclePrefix: '1234' },
-      3,
-    );
+    state.load({ lineId: 2, pattern: patterns[1], source: 'local-preview', vehiclePrefix }, 3);
     expect(api.getPreview).toHaveBeenLastCalledWith(1, 1656, 2);
     expect(api.getOperational).not.toHaveBeenCalled();
     expect(productionPairs).toEqual([]);

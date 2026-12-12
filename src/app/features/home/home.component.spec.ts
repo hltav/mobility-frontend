@@ -651,7 +651,11 @@ describe('HomeComponent', () => {
       /Percurso GTFS indisponível|publicação ativa|vínculo confirmado|Atualização a cada|horário da posição no marcador/i,
     );
     expect(host.querySelector('.home-line-map-status')).toBeNull();
-    expect(fixture.componentInstance.lineMap.journeyMessage()).toContain('publicação ativa');
+    const lineMap = fixture.componentInstance.lineMap;
+    expect(lineMap.journeyState()).toBe('unavailable');
+    expect(lineMap.journeyMessage()).toBe(
+      'Nenhum percurso GTFS operacional confirmado para esta linha.',
+    );
     expect(host.querySelector('app-map')).not.toBeNull();
   });
 
