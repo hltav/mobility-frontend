@@ -1,9 +1,11 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { BusLinesService } from '../../core/services/bus-lines.service';
 import { FavoritesService } from '../../core/services/favorites.service';
 import { BusLine } from '../../core/schemas/bus-line.schema';
+import { NearbyResponse } from '../../core/schemas/nearby-response.schema';
 import { SearchComponent } from './search.component';
 import { ToastService } from '../../shared/services/toast.service';
 
@@ -12,8 +14,7 @@ describe('SearchComponent journey entry', () => {
   const busLines = {
     getAll: vi.fn(),
     findNearby: vi.fn(),
-    findNearbySafe: vi.fn(),
-    findTripLinesSafe: vi.fn(),
+    findTripLines: vi.fn(),
     reverseGeocode: vi.fn(),
   };
   const favorites = { getFavorites: vi.fn(), addFavorite: vi.fn(), removeFavorite: vi.fn() };
@@ -28,6 +29,10 @@ describe('SearchComponent journey entry', () => {
     buses: [],
     isFavorite: false,
   };
+  const nearbyResult: NearbyResponse = {
+    origin: { address: 'Origem de teste', lat: -23.55, lng: -46.63 },
+    lines: [{ ...line, distance_km: 0.5 }],
+  };
   beforeEach(() => {
     vi.clearAllMocks();
     favorites.getFavorites.mockReturnValue(of([]));
@@ -35,8 +40,7 @@ describe('SearchComponent journey entry', () => {
     favorites.removeFavorite.mockReturnValue(of({}));
     busLines.getAll.mockReturnValue(of([]));
     busLines.findNearby.mockReturnValue(of({ origin: null, lines: [] }));
-    busLines.findNearbySafe.mockReturnValue(of({ origin: null, lines: [] }));
-    busLines.findTripLinesSafe.mockReturnValue(of([]));
+    busLines.findTripLines.mockReturnValue(of([]));
     busLines.reverseGeocode.mockReturnValue(of('Origem de teste'));
   });
   function render(params: Record<string, string> = {}) {
@@ -61,7 +65,7 @@ describe('SearchComponent journey entry', () => {
     expect(fixture.componentInstance).toBeTruthy();
     expect(fixture.nativeElement.querySelector('a[href="/preview/search"]')).toBeNull();
     expect(busLines.getAll).toHaveBeenCalledWith({ per_page: 50 });
-    expect(busLines.findTripLinesSafe).not.toHaveBeenCalled();
+    expect(busLines.findTripLines).not.toHaveBeenCalled();
   });
   it('integrates the search and filters into the shared header without a theme selector', () => {
     const fixture = render();
@@ -306,12 +310,170 @@ describe('SearchComponent journey entry', () => {
     const fixture = render({ from: 'Terminal Lapa', to: 'Praça da Sé' });
     expect(fixture.componentInstance.fromTerm).toBe('Terminal Lapa');
     expect(fixture.componentInstance.toTerm).toBe('Praça da Sé');
-    expect(busLines.findTripLinesSafe).toHaveBeenCalledWith('Terminal Lapa', 'Praça da Sé');
+    expect(busLines.findTripLines).toHaveBeenCalledWith('Terminal Lapa', 'Praça da Sé');
   });
   it('uses the existing nearby flow when only an origin is supplied', () => {
     render({ from: 'Terminal Lapa' });
     expect(busLines.findNearby).toHaveBeenCalledWith('Terminal Lapa');
-    expect(busLines.findTripLinesSafe).not.toHaveBeenCalled();
+    expect(busLines.findTripLines).not.toHaveBeenCalled();
+  });
+
+  it('distingue uma consulta de proximidade válida e vazia de um endereço não encontrado', () => {
+    busLines.findNearby.mockReturnValueOnce(of({ ...nearbyResult, lines: [] }));
+    const fixture = render({ from: 'Origem de teste' });
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.textContent).toContain('Nenhuma linha encontrada');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    busLines.findNearby.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 404 })),
+    );
+    const component = fixture.componentInstance;
+    component.onFromInput('Outra origem');
+    component.confirmAddressSearch();
+    fixture.detectChanges();
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Endereço não encontrado');
+    expect(host.textContent).not.toContain('Nenhuma linha encontrada');
+  });
+
+  it('descarta o resultado anterior quando a proximidade falha e repete a origem e os filtros', () => {
+    busLines.findNearby.mockReturnValueOnce(of(nearbyResult));
+    const fixture = render({ from: 'Primeira origem' });
+    const host: HTMLElement = fixture.nativeElement;
+    const component = fixture.componentInstance;
+    expect(host.querySelectorAll('.compact-line')).toHaveLength(1);
+
+    const pending = new Subject<NearbyResponse>();
+    busLines.findNearby.mockReturnValueOnce(pending);
+    component.direction.set(1);
+    component.onlyFavorites.set(true);
+    component.onQueryChange('Lapa');
+    const origin = host.querySelector<HTMLInputElement>('#search-origin');
+    if (!origin) throw new Error('Campo de origem ausente');
+    origin.value = '  Segunda origem  ';
+    origin.dispatchEvent(new Event('input'));
+    origin.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+    expect(host.querySelector('.search-results')?.getAttribute('aria-busy')).toBe('true');
+    expect(component.allLines()).toEqual([]);
+
+    pending.error(new HttpErrorResponse({ status: 503 }));
+    fixture.detectChanges();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('linhas próximas');
+    expect(host.textContent).not.toContain('Nenhuma linha encontrada');
+    expect(host.querySelectorAll('.compact-line')).toHaveLength(0);
+
+    favorites.getFavorites.mockReturnValue(of([line]));
+    component.loadFavorites();
+    busLines.findNearby.mockReturnValueOnce(
+      of({ ...nearbyResult, lines: [{ ...nearbyResult.lines[0], direction: 1 }] }),
+    );
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')?.click();
+    fixture.detectChanges();
+    expect(busLines.findNearby.mock.calls).toEqual([
+      ['Primeira origem'],
+      ['Segunda origem'],
+      ['Segunda origem'],
+    ]);
+    expect(busLines.getAll).not.toHaveBeenCalled();
+    expect(component.query()).toBe('Lapa');
+    expect(component.direction()).toBe(1);
+    expect(component.onlyFavorites()).toBe(true);
+    expect(host.querySelectorAll('.compact-line')).toHaveLength(1);
+  });
+
+  it('cancela um trajeto antigo ao editar o destino e ignora sua resposta tardia', () => {
+    const earlier = new Subject<BusLine[]>();
+    busLines.findTripLines.mockReturnValueOnce(earlier);
+    const fixture = render({ from: 'Origem de teste', to: 'Primeiro destino' });
+    const component = fixture.componentInstance;
+    const host: HTMLElement = fixture.nativeElement;
+    expect(earlier.observed).toBe(true);
+
+    component.onToInput('Segundo destino');
+    expect(earlier.observed).toBe(false);
+    fixture.detectChanges();
+    expect(host.textContent).not.toContain('Nenhuma linha encontrada');
+    expect(component.allLines()).toEqual([]);
+    const current = { ...line, id: 101, code: '15' };
+    busLines.findTripLines.mockReturnValueOnce(of([current]));
+    component.confirmAddressSearch();
+    earlier.next([line]);
+    earlier.complete();
+    fixture.detectChanges();
+
+    expect(busLines.findTripLines).toHaveBeenLastCalledWith('Origem de teste', 'Segundo destino');
+    expect(component.allLines().map((item) => item.code)).toEqual(['15']);
+    expect(host.querySelectorAll('.compact-line')).toHaveLength(1);
+  });
+
+  it('sinaliza a falha total mesmo com fontes textuais dispensadas para endereços longos', () => {
+    const failure = throwError(() => new HttpErrorResponse({ status: 503 }));
+    busLines.findTripLines.mockReturnValue(failure);
+    busLines.findNearby.mockReturnValue(failure);
+    const from = 'O'.repeat(101);
+    const to = 'D'.repeat(101);
+    const fixture = render({ from, to });
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('linhas para este trajeto');
+    expect(host.textContent).not.toContain('Nenhuma linha encontrada');
+    expect(busLines.getAll).not.toHaveBeenCalled();
+
+    busLines.findTripLines.mockReturnValue(of([line]));
+    busLines.findNearby.mockReturnValue(of({ ...nearbyResult, lines: [] }));
+    host.querySelector<HTMLButtonElement>('[role="alert"] button')?.click();
+    fixture.detectChanges();
+    expect(busLines.findTripLines.mock.calls).toEqual([
+      [from, to],
+      [from, to],
+    ]);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelectorAll('.compact-line')).toHaveLength(1);
+  });
+
+  it('mostra resultados das fontes disponíveis quando uma consulta textual falha', () => {
+    const directLine = { ...line, id: 101, code: '15' };
+    const originOnly = { ...line, id: 102, code: '16', distance_km: 1 };
+    busLines.findTripLines.mockReturnValue(of([directLine, { ...directLine }]));
+    busLines.getAll
+      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 503 })))
+      .mockReturnValueOnce(of([line]));
+    busLines.findNearby.mockReturnValueOnce(
+      of({ ...nearbyResult, lines: [...nearbyResult.lines, originOnly] }),
+    );
+    const fixture = render({ from: 'Origem de teste', to: 'Destino de teste' });
+    const host: HTMLElement = fixture.nativeElement;
+    const partial = host.querySelector('.search-empty[role="status"]');
+    expect(partial?.textContent).toContain('podem estar incompletos');
+    expect(fixture.componentInstance.allLines().map((item) => item.code)).toEqual([
+      '15',
+      line.code,
+    ]);
+    expect(host.querySelectorAll('.compact-line')).toHaveLength(2);
+
+    busLines.getAll.mockReturnValue(of([line]));
+    partial?.querySelector('button')?.click();
+    fixture.detectChanges();
+    expect(busLines.findTripLines).toHaveBeenCalledTimes(2);
+    expect(busLines.findTripLines).toHaveBeenLastCalledWith('Origem de teste', 'Destino de teste');
+    expect(host.textContent).not.toContain('podem estar incompletos');
+    expect(host.querySelectorAll('.compact-line')).toHaveLength(1);
+  });
+
+  it('distingue falha parcial sem resultados de um trajeto consultado com sucesso e vazio', () => {
+    busLines.findTripLines.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 503 })),
+    );
+    const fixture = render({ from: 'Origem de teste', to: 'Destino de teste' });
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.textContent).toContain('podem estar incompletos');
+    expect(host.textContent).not.toContain('Nenhuma linha encontrada');
+
+    host.querySelector<HTMLButtonElement>('.search-empty[role="status"] button')?.click();
+    fixture.detectChanges();
+    expect(host.textContent).toContain('Nenhuma linha encontrada');
+    expect(host.textContent).not.toContain('podem estar incompletos');
   });
 
   it('intersecta e deduplica resultados textuais sem incluir linhas só de uma extremidade', () => {
@@ -326,10 +488,9 @@ describe('SearchComponent journey entry', () => {
   });
 
   it('usa linhas do trajeto sem duplicatas quando as consultas textuais e próximas estão vazias', () => {
-    busLines.findTripLinesSafe.mockReturnValue(of([line, { ...line }]));
+    busLines.findTripLines.mockReturnValue(of([line, { ...line }]));
     const fixture = render({ from: 'Origem de teste', to: 'Destino de teste' });
     expect(fixture.componentInstance.allLines().map((item) => item.code)).toEqual(['8000-10']);
-    expect(fixture.componentInstance.isRouteMode()).toBe(true);
     expect(fixture.componentInstance.isLoading()).toBe(false);
   });
 
@@ -337,7 +498,7 @@ describe('SearchComponent journey entry', () => {
     busLines.getAll
       .mockReturnValueOnce(of([line]))
       .mockReturnValueOnce(of([{ ...line, id: 2, code: '15' }]));
-    busLines.findTripLinesSafe.mockReturnValue(of([line]));
+    busLines.findTripLines.mockReturnValue(of([line]));
     const fixture = render({ from: 'Origem de teste', to: 'Destino de teste' });
     expect(fixture.componentInstance.allLines()).toEqual([]);
     expect(fixture.componentInstance.isLoading()).toBe(false);
@@ -354,19 +515,19 @@ describe('SearchComponent journey entry', () => {
       const from = 'O'.repeat(originLength);
       const to = 'D'.repeat(destinationLength);
       const nearbyLine = { ...line, distance_km: 0.5 };
-      busLines.findNearbySafe.mockImplementation((address: string) =>
+      busLines.findNearby.mockImplementation((address: string) =>
         of({
           origin: { address, lat: -23.55, lng: -46.63 },
           lines: [nearbyLine],
         }),
       );
-      busLines.findTripLinesSafe.mockReturnValue(of([line]));
+      busLines.findTripLines.mockReturnValue(of([line]));
       busLines.getAll.mockReturnValue(of([line]));
 
       const fixture = render({ from, to });
 
-      expect(busLines.findTripLinesSafe).toHaveBeenCalledWith(from, to);
-      expect(busLines.findNearbySafe.mock.calls).toEqual([
+      expect(busLines.findTripLines).toHaveBeenCalledWith(from, to);
+      expect(busLines.findNearby.mock.calls).toEqual([
         [from, 2],
         [to, 2],
       ]);

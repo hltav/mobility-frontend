@@ -1,16 +1,20 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
-import { JourneyStopsComponent } from './journey-stops.component';
-import { ThemeService } from '../../core/services/theme.service';
-import { PreviewJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
-import { StopProgressResponseSchema } from '../../core/schemas/stop-progress.schema';
-import { OperationalJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
-import { operationalJourneyFixture } from '../../../testing/fixtures/journey-pattern.fixture';
+import {
+  localRoute971Fixture,
+  operationalJourneyFixture,
+} from '../../../../testing/fixtures/journey-pattern.fixture';
 import {
   projectedStopProgressFixture,
   stopProgressFixture,
-} from '../../../testing/fixtures/stop-progress.fixture';
-import { localRoute971Fixture } from '../../../testing/fixtures/journey-pattern.fixture';
+} from '../../../../testing/fixtures/stop-progress.fixture';
+import {
+  OperationalJourneyPatternsResponseSchema,
+  PreviewJourneyPatternsResponseSchema,
+} from '../../../core/schemas/journey-pattern.schema';
+import { StopProgressResponseSchema } from '../../../core/schemas/stop-progress.schema';
+import { ThemeService } from '../../../core/services/theme.service';
+import { JourneyStopsComponent } from '../journey-stops.component';
 
 describe('JourneyStopsComponent', () => {
   it('starts expanded and allows independent accessible native stop dropdowns', async () => {
