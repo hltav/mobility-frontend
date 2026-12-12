@@ -5,7 +5,10 @@ import { EMPTY, Subscription, catchError, exhaustMap, interval, startWith } from
 import { OperationalJourneyPatternsResponse } from '../../core/schemas/journey-pattern.schema';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
 import { JourneyPatternsService } from '../../core/services/journey-patterns.service';
-import { RealtimeService } from '../../core/services/real-time.service';
+import {
+  InvalidPositionsEnvelopeError,
+  RealtimeService,
+} from '../../core/services/real-time.service';
 import { validGeographicPoint } from './nearby-vehicles';
 
 type OperationalPattern = OperationalJourneyPatternsResponse['data']['patterns'][number];
@@ -70,7 +73,7 @@ export class HomeLineMap {
             this.journeyState.set(data.status);
             this.journeyMessage.set(
               data.status === 'unavailable'
-                ? 'Percurso GTFS indisponível: requer publicação ativa e vínculo confirmado.'
+                ? 'Nenhum percurso GTFS operacional confirmado para esta linha.'
                 : '',
             );
           },
@@ -92,7 +95,7 @@ export class HomeLineMap {
           exhaustMap(() =>
             this.realtime.getBuses(id, { strict: true }).pipe(
               catchError((error: unknown) => {
-                this.buses.set([]);
+                if (!(error instanceof InvalidPositionsEnvelopeError)) this.buses.set([]);
                 this.vehicleState.set('error');
                 this.vehicleMessage.set(
                   this.errorMessage('atualizar as posições dos ônibus', error),

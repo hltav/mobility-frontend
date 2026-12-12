@@ -1,6 +1,8 @@
-import { HttpErrorResponse } from '@angular/common/http';
+import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
+import { environment } from '../../../environments/environment';
 import { BusLine } from '../../core/schemas/bus-line.schema';
 import { RealTimeBus } from '../../core/schemas/real-timeBus.schema';
 import { RealtimeService } from '../../core/services/real-time.service';
@@ -26,6 +28,49 @@ const bus = (prefix: string): RealTimeBus => ({
   accessible: false,
 });
 
+describe('Home vehicle polling with position envelopes', () => {
+  it('preserves the last valid positions for the affected line and recovers on the next cycle', () => {
+    vi.useFakeTimers();
+    try {
+      TestBed.configureTestingModule({
+        providers: [HomeAvailableVehicles, provideHttpClient(), provideHttpClientTesting()],
+      });
+      const model = TestBed.inject(HomeAvailableVehicles);
+      const http = TestBed.inject(HttpTestingController);
+      const request = (id: number) => http.expectOne(`${environment.apiUrl}/lines/${id}/buses`);
+      const initial = bus('unit-first');
+      const updated = { ...initial, lat: -23.54 };
+
+      model.load([line(1), line(2)]);
+      request(1).flush({ data: [initial] });
+      request(2).flush({ data: [bus('unit-second')] });
+      expect(model.buses()).toHaveLength(2);
+
+      vi.advanceTimersByTime(10000);
+      request(1).flush({ data: null });
+      request(2).flush({ data: [] });
+      expect(model.errors().get(1)).toBe('invalid_position_contract');
+      expect(model.errors().size).toBe(1);
+      expect(model.buses()).toEqual([initial]);
+
+      vi.advanceTimersByTime(10000);
+      request(1).flush({ data: [updated] });
+      request(2).flush({ data: [] });
+      expect(model.errors().size).toBe(0);
+      expect(model.buses()).toEqual([updated]);
+
+      vi.advanceTimersByTime(10000);
+      request(1).flush({ data: [] });
+      request(2).flush({ data: [] });
+      expect(model.buses()).toEqual([]);
+      expect(model.errors().size).toBe(0);
+      http.verify();
+    } finally {
+      TestBed.resetTestingModule();
+      vi.useRealTimers();
+    }
+  });
+});
 describe('Home automatic available-line vehicles', () => {
   const realtime = { getBuses: vi.fn() };
   beforeEach(() => {

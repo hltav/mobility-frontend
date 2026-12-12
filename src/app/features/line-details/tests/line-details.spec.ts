@@ -1,36 +1,42 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, input, output } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { BehaviorSubject, defer, of, Subject, throwError } from 'rxjs';
-import { HttpErrorResponse } from '@angular/common/http';
-import { BusLinesService } from '../../core/services/bus-lines.service';
-import { FavoritesService } from '../../core/services/favorites.service';
-import { RealtimeService } from '../../core/services/real-time.service';
-import { MapComponent } from '../../shared/components/map/map.component';
-import { TEST_LINES } from '../../../testing/fixtures/transit.fixture';
-import { RealTimeBusSchema } from '../../core/schemas/real-timeBus.schema';
-import { BusLine } from '../../core/schemas/bus-line.schema';
-import { JourneyPattern } from '../../core/schemas/journey-pattern.schema';
-import { OperationalJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
-import {
-  JOURNEY_PREVIEW_CONFIG,
-  JourneyPatternsService,
-} from '../../core/services/journey-patterns.service';
+import { ZodError } from 'zod';
 import {
   localRoute971Fixture,
   operationalJourneyFixture,
-} from '../../../testing/fixtures/journey-pattern.fixture';
-import { LineDetailsComponent } from './line-details.component';
-import { StopProgressService } from '../../core/services/stop-progress.service';
+} from '../../../../testing/fixtures/journey-pattern.fixture';
 import {
   projectedStopProgressFixture,
   stopProgressFixture,
-} from '../../../testing/fixtures/stop-progress.fixture';
+} from '../../../../testing/fixtures/stop-progress.fixture';
+import { TEST_LINES } from '../../../../testing/fixtures/transit.fixture';
+import { BusLine } from '../../../core/schemas/bus-line.schema';
+import {
+  JourneyPattern,
+  OperationalJourneyPatternsResponseSchema,
+} from '../../../core/schemas/journey-pattern.schema';
+import { RealTimeBusSchema } from '../../../core/schemas/real-timeBus.schema';
 import {
   StopProgressResponseSchema,
   VehicleStopProgress,
-} from '../../core/schemas/stop-progress.schema';
+} from '../../../core/schemas/stop-progress.schema';
+import { BusLinesService } from '../../../core/services/bus-lines.service';
+import { FavoritesService } from '../../../core/services/favorites.service';
+import {
+  JOURNEY_PREVIEW_CONFIG,
+  JourneyPatternsService,
+} from '../../../core/services/journey-patterns.service';
+import {
+  InvalidPositionsEnvelopeError,
+  RealtimeService,
+} from '../../../core/services/real-time.service';
+import { StopProgressService } from '../../../core/services/stop-progress.service';
+import { MapComponent } from '../../../shared/components/map/map.component';
+import { LineDetailsComponent } from '../line-details.component';
 
 @Component({ selector: 'app-map', standalone: true, template: '' })
 class StubMap {
@@ -328,6 +334,24 @@ describe('Automatic official line journeys', () => {
     expect(lines.resolveLineDirection).toHaveBeenCalledOnce();
   });
 
+  it('keeps the registered direction navigable when the journey request fails', async () => {
+    const { outbound, inbound } = stubOperationalDirections();
+    gtfs.getOperational.mockReturnValueOnce(
+      throwError(() => new HttpErrorResponse({ status: 503 })),
+    );
+    realtime.getBuses.mockReturnValueOnce(of([]));
+    lines.resolveLineDirection.mockReturnValueOnce(of(inbound.id));
+    const fixture = render(false, false, outbound.id);
+    const host: HTMLElement = fixture.nativeElement;
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigate').mockResolvedValue(true);
+
+    expect(host.textContent).toContain('Não foi possível carregar o percurso.');
+    expect(host.textContent).toContain('Nenhum veículo localizado no momento.');
+    expect(host.querySelector<HTMLButtonElement>('.line-destination')?.disabled).toBe(false);
+    await fixture.componentInstance.switchDirection();
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(['/lines', inbound.id]);
+  });
+
   it('drops a late direction resolution after navigating to a different line', async () => {
     const { outbound, inbound } = stubOperationalDirections();
     const previous = new Subject<number | null>();
@@ -501,10 +525,7 @@ describe('Automatic official line journeys', () => {
       );
       map.selectedBusChange.emit(bus.prefix);
       fixture.detectChanges();
-      expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(
-        id,
-        component.validBuses()[0].prefix,
-      );
+      expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(id, bus.prefix);
       expect(component.staticJourneyPattern()).toBe(pattern);
       expect(map.journeyPattern()).toBeNull();
       expect(renderedStops()).toEqual(expectedStops);
@@ -648,10 +669,7 @@ describe('Automatic official line journeys', () => {
     });
     component.selectBus(bus.prefix);
     fixture.detectChanges();
-    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(
-      1,
-      component.validBuses()[0].prefix,
-    );
+    expect(stopProgress.getOperational).toHaveBeenCalledExactlyOnceWith(1, bus.prefix);
     expect(stopProgress.getPreview).not.toHaveBeenCalled();
     expect(component.selectedProgress()).toMatchObject({
       operational_line_id: 1,
@@ -739,7 +757,7 @@ describe('Automatic official line journeys', () => {
       736,
       component.validBuses()[0].prefix,
     );
-    expect(stopProgress.getOperational).not.toHaveBeenCalledWith(33859, expect.any(String));
+    expect(stopProgress.getOperational.mock.calls.map(([lineId]) => lineId)).not.toContain(33859);
     expect(stopProgress.getPreview).not.toHaveBeenCalled();
     // A legitimate unavailable progress RESPONSE is distinct from no request.
     expect(component.stopProgress.error()).toBeNull();
@@ -1741,6 +1759,22 @@ describe('Automatic official line journeys', () => {
     fixture.componentInstance.loadBuses(146);
     expect(fixture.componentInstance.busesError()).toBe(false);
     expect(fixture.componentInstance.buses()).toHaveLength(4);
+  });
+
+  it('keeps the selected vehicle and its last valid position after an invalid envelope', () => {
+    const fixture = render();
+    const component = fixture.componentInstance;
+    const bus = component.validBuses()[0];
+    component.selectBus(bus.prefix);
+    realtime.getBuses.mockReturnValueOnce(
+      throwError(() => new InvalidPositionsEnvelopeError(new ZodError([]))),
+    );
+    component.loadBuses(146);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    expect(component.selectedBus()).toBe(bus);
+    expect(host.textContent).toContain('Não foi possível atualizar as posições.');
+    expect(host.textContent).not.toContain('Nenhum veículo localizado no momento.');
   });
   it('shows errors when line details cannot be loaded', () => {
     lines.getById.mockReturnValue(throwError(() => new Error('offline')));

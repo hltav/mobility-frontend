@@ -1,8 +1,8 @@
-import { StopProgressResponseSchema } from '../../core/schemas/stop-progress.schema';
-import { OperationalJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
-import { projectedStopProgressFixture } from '../../../testing/fixtures/stop-progress.fixture';
-import { operationalJourneyFixture } from '../../../testing/fixtures/journey-pattern.fixture';
-import { displayEtaMinutes, vehicleEtaMinutes } from './vehicle-eta-presentation';
+import { operationalJourneyFixture } from '../../../../testing/fixtures/journey-pattern.fixture';
+import { projectedStopProgressFixture } from '../../../../testing/fixtures/stop-progress.fixture';
+import { OperationalJourneyPatternsResponseSchema } from '../../../core/schemas/journey-pattern.schema';
+import { StopProgressResponseSchema } from '../../../core/schemas/stop-progress.schema';
+import { displayEtaMinutes, vehicleEtaMinutes } from '../vehicle-eta-presentation';
 
 const now = Date.parse('2026-11-18T12:00:00Z');
 const pattern = OperationalJourneyPatternsResponseSchema.parse(operationalJourneyFixture()).data
@@ -53,14 +53,17 @@ describe('Vehicle ETA minutes presentation only', () => {
     ['available', 'unknown', 'available', null],
     ['available', 'sptrans', 'unavailable', null],
     ['unavailable', 'sptrans', 'unavailable', null],
-  ])('interprets %s with source %s and nested status %s', (status, source, nestedStatus, expected) => {
-    const eta = source === null ? null : { status: nestedStatus, source, observed_at: null };
-    const row = observation(5, status, eta);
-    expect(row.upcoming_stops?.[0]?.eta_status).toBe(status);
-    if (eta) expect(row.upcoming_stops?.[0]?.eta).toMatchObject(eta);
-    expect(vehicleEtaMinutes([row], 7, row.vehicle_prefix, pattern, now)).toBe(expected);
-    expect(row.remaining_distance_m).toBe(350);
-  });
+  ])(
+    'interprets %s with source %s and nested status %s',
+    (status, source, nestedStatus, expected) => {
+      const eta = source === null ? null : { status: nestedStatus, source, observed_at: null };
+      const row = observation(5, status, eta);
+      expect(row.upcoming_stops?.[0]?.eta_status).toBe(status);
+      if (eta) expect(row.upcoming_stops?.[0]?.eta).toMatchObject(eta);
+      expect(vehicleEtaMinutes([row], 7, row.vehicle_prefix, pattern, now)).toBe(expected);
+      expect(row.remaining_distance_m).toBe(350);
+    },
+  );
   it('keeps each prefix separate and never substitutes a later stop forecast', () => {
     const first = observation(5);
     const second = { ...observation(9), vehicle_prefix: 'other-test-bus' };

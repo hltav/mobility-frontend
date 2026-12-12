@@ -1,10 +1,16 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import { Subject, of, throwError } from 'rxjs';
-import { PreviewJourneyPatternsResponse, PreviewJourneyPatternsResponseSchema } from '../../core/schemas/journey-pattern.schema';
-import { JourneyPatternsService, JOURNEY_PREVIEW_CONFIG } from '../../core/services/journey-patterns.service';
-import { referenceJourneyFixture } from '../../../testing/fixtures/journey-pattern.fixture';
-import { GtfsPreviewControlsComponent } from './gtfs-preview-controls.component';
+import {
+  PreviewJourneyPatternsResponse,
+  PreviewJourneyPatternsResponseSchema,
+} from '../../../core/schemas/journey-pattern.schema';
+import {
+  JourneyPatternsService,
+  JOURNEY_PREVIEW_CONFIG,
+} from '../../../core/services/journey-patterns.service';
+import { referenceJourneyFixture } from '../../../../testing/fixtures/journey-pattern.fixture';
+import { GtfsPreviewControlsComponent } from '../gtfs-preview-controls.component';
 
 describe('Explicit local GTFS controls', () => {
   const api = { getPreview: vi.fn() };
@@ -12,11 +18,16 @@ describe('Explicit local GTFS controls', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     Object.assign(config, { production: false, gtfsPreviewEnabled: true });
-    api.getPreview.mockReturnValue(of(PreviewJourneyPatternsResponseSchema.parse(referenceJourneyFixture())));
-    TestBed.configureTestingModule({ imports: [GtfsPreviewControlsComponent], providers: [
-      { provide: JourneyPatternsService, useValue: api },
-      { provide: JOURNEY_PREVIEW_CONFIG, useValue: config },
-    ] });
+    api.getPreview.mockReturnValue(
+      of(PreviewJourneyPatternsResponseSchema.parse(referenceJourneyFixture())),
+    );
+    TestBed.configureTestingModule({
+      imports: [GtfsPreviewControlsComponent],
+      providers: [
+        { provide: JourneyPatternsService, useValue: api },
+        { provide: JOURNEY_PREVIEW_CONFIG, useValue: config },
+      ],
+    });
   });
   function render() {
     const fixture = TestBed.createComponent(GtfsPreviewControlsComponent);
@@ -65,9 +76,18 @@ describe('Explicit local GTFS controls', () => {
   it('distinguishes unavailable from contract error', () => {
     const component = render().componentInstance;
     const raw = referenceJourneyFixture();
-    api.getPreview.mockReturnValueOnce(of(PreviewJourneyPatternsResponseSchema.parse({ data: {
-      ...raw.data, status: 'unavailable', reason: 'ready_feed_route_not_found', patterns: [],
-    } })));
+    api.getPreview.mockReturnValueOnce(
+      of(
+        PreviewJourneyPatternsResponseSchema.parse({
+          data: {
+            ...raw.data,
+            status: 'unavailable',
+            reason: 'ready_feed_route_not_found',
+            patterns: [],
+          },
+        }),
+      ),
+    );
     component.load();
     expect(component.message()).toContain('indisponível');
     api.getPreview.mockReturnValueOnce(throwError(() => new Error('schema')));

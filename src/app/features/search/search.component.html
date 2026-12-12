@@ -80,19 +80,23 @@
             <label for="search-origin">Origem</label>
             <input
               id="search-origin"
-              [(ngModel)]="fromTerm"
-              (input)="onFromInput()"
-              (blur)="onFromBlur()"
+              [ngModel]="fromTerm"
+              (ngModelChange)="onFromInput($event)"
+              (blur)="confirmAddressSearch()"
+              (keydown.enter)="confirmAddressSearch()"
               placeholder="De onde você vai sair?"
               autocomplete="street-address"
+              enterkeyhint="search"
             />
             <label for="search-destination">Destino</label>
             <input
               id="search-destination"
-              [(ngModel)]="toTerm"
-              (input)="onToInput()"
-              (blur)="onToBlur()"
+              [ngModel]="toTerm"
+              (ngModelChange)="onToInput($event)"
+              (blur)="confirmAddressSearch()"
+              (keydown.enter)="confirmAddressSearch()"
               placeholder="Para onde você vai?"
+              enterkeyhint="search"
             />
             <button
               type="button"
@@ -127,22 +131,37 @@
           ><span class="skeleton-favorite"></span>
         </div>
       }
+    } @else if (editingAddress()) {
+      <p class="search-feedback" role="status">
+        Informe uma origem com pelo menos 4 caracteres. Para buscar, pressione Enter ou saia do
+        campo.
+      </p>
     } @else if (searchError()) {
       <div class="search-empty" role="alert">
         <p>{{ searchError() }}</p>
-        <button type="button" (click)="loadLines()">Tentar novamente</button>
+        <button type="button" (click)="retrySearch()">Tentar novamente</button>
       </div>
     } @else {
+      @if (partialResults()) {
+        <div class="search-empty" role="status">
+          <p>
+            Parte da consulta do trajeto está indisponível. Os resultados podem estar incompletos.
+          </p>
+          <button type="button" (click)="retrySearch()">Tentar novamente</button>
+        </div>
+      }
       @if (favoritesFailed()) {
         <p class="search-feedback" role="status">
           Favoritos indisponíveis.
           <button type="button" (click)="loadFavorites()">Tentar novamente</button>
         </p>
       }
-      <p class="search-result-count" role="status">
-        {{ filteredLines().length }}
-        {{ filteredLines().length === 1 ? 'linha encontrada' : 'linhas encontradas' }}
-      </p>
+      @if (!partialResults() || filteredLines().length) {
+        <p class="search-result-count" role="status">
+          {{ filteredLines().length }}
+          {{ filteredLines().length === 1 ? 'linha encontrada' : 'linhas encontradas' }}
+        </p>
+      }
       @for (line of filteredLines(); track line.id) {
         <app-line-card
           [line]="line"
@@ -157,11 +176,13 @@
           (toggleFavorite)="toggleFavorite($event)"
         />
       } @empty {
-        <div class="search-empty" role="status">
-          <app-icon name="search" />
-          <h2>Nenhuma linha encontrada</h2>
-          <p>Tente outro código, nome, origem ou destino, ou ajuste os filtros.</p>
-        </div>
+        @if (!partialResults()) {
+          <div class="search-empty" role="status">
+            <app-icon name="search" />
+            <h2>Nenhuma linha encontrada</h2>
+            <p>Tente outro código, nome, origem ou destino, ou ajuste os filtros.</p>
+          </div>
+        }
       }
     }
   </div>

@@ -17,31 +17,57 @@ describe('Linhas e paradas pelo contrato HTTP existente', () => {
   });
   afterEach(() => http.verify());
 
-  it('envia filtro e paginação e preserva IDs internos diferentes dos IDs SPTrans', () => {
-    const received = vi.fn();
-    service.getAll({ term: 'Linha de teste', per_page: 20 }).subscribe(received);
-    const request = http.expectOne((req) => req.url === `${environment.apiUrl}/lines`);
-    expect(request.request.method).toBe('GET');
-    expect(request.request.params.get('term')).toBe('Linha de teste');
-    expect(request.request.params.get('per_page')).toBe('20');
-    request.flush({
-      data: {
-        data: [
-          {
-            id: 7,
-            sptrans_id: 9001,
-            code: 'T-1',
-            name: 'Linha de teste',
-            origin: 'Origem de teste',
-            destination: 'Destino de teste',
-            circular: null,
-          },
-        ],
-      },
-    });
-    expect(received).toHaveBeenCalledWith([
-      expect.objectContaining({ id: 7, database_id: 7, sptrans_id: 9001, circular: null }),
-    ]);
+  it.each(['direto', 'paginado'])(
+    'normaliza catálogo %s e preserva filtros, paginação e IDs',
+    (format) => {
+      const received = vi.fn();
+      service.getAll({ term: 'Linha de teste', per_page: 20 }).subscribe(received);
+      const request = http.expectOne((req) => req.url === `${environment.apiUrl}/lines`);
+      expect(request.request.method).toBe('GET');
+      expect(request.request.params.get('term')).toBe('Linha de teste');
+      expect(request.request.params.get('per_page')).toBe('20');
+      const data = [
+        {
+          id: 7,
+          sptrans_id: 9001,
+          code: 'T-1',
+          name: 'Linha de teste',
+          origin: 'Origem de teste',
+          destination: 'Destino de teste',
+          circular: null,
+        },
+      ];
+      request.flush({ data: format === 'paginado' ? { data, current_page: 1 } : data });
+      expect(received).toHaveBeenCalledWith([
+        expect.objectContaining({ id: 7, database_id: 7, sptrans_id: 9001, circular: null }),
+      ]);
+    },
+  );
+
+  it.each([{ data: [] }, { data: { data: [], current_page: 1 } }])(
+    'aceita uma coleção de catálogo explicitamente vazia: %j',
+    (payload) => {
+      const next = vi.fn();
+      service.getAll().subscribe(next);
+      http.expectOne(`${environment.apiUrl}/lines`).flush(payload);
+      expect(next).toHaveBeenCalledExactlyOnceWith([]);
+    },
+  );
+
+  it.each([
+    null,
+    {},
+    { data: null },
+    { data: {} },
+    { data: { data: null } },
+    { data: { data: {} } },
+  ])('rejeita envelope de catálogo inválido mesmo com HTTP 200: %j', (payload) => {
+    const next = vi.fn();
+    const error = vi.fn();
+    service.getAll().subscribe({ next, error });
+    http.expectOne(`${environment.apiUrl}/lines`).flush(payload, { status: 200, statusText: 'OK' });
+    expect(next).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledOnce();
   });
 
   it('preserva o destino esperado e a indicação de linha circular no detalhe', () => {
@@ -50,20 +76,31 @@ describe('Linhas e paradas pelo contrato HTTP existente', () => {
     http.expectOne(`${environment.apiUrl}/lines/17`).flush({
       data: {
         line: {
-          code: '1016-10', name: 'Linha de teste', origin: 'Origem', destination: 'Destino legado',
-          expected_destination: 'Destino orientado', circular: true, sptrans_id: 831,
+          code: '1016-10',
+          name: 'Linha de teste',
+          origin: 'Origem',
+          destination: 'Destino legado',
+          expected_destination: 'Destino orientado',
+          circular: true,
+          sptrans_id: 831,
         },
         buses: [],
       },
     });
-    expect(received).toHaveBeenCalledWith(expect.objectContaining({
-      expected_destination: 'Destino orientado', circular: true, buses: [],
-    }));
+    expect(received).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expected_destination: 'Destino orientado',
+        circular: true,
+        buses: [],
+      }),
+    );
   });
 
   it('usa o ID resolvido para o SL pedido, inclusive com zero paradas', () => {
     const received = vi.fn();
-    service.resolveLineDirection({ id: 17, code: '1016-10', sptransId: 831 }, 2).subscribe(received);
+    service
+      .resolveLineDirection({ id: 17, code: '1016-10', sptransId: 831 }, 2)
+      .subscribe(received);
     const request = http.expectOne(`${environment.apiUrl}/lines/17/stops?direction=2`);
     expect(request.request.method).toBe('GET');
     request.flush({
@@ -78,10 +115,14 @@ describe('Linhas e paradas pelo contrato HTTP existente', () => {
 
   it('resolves the opposite operational line of 1750 without consuming legacy stops', () => {
     const next = vi.fn();
-    service.resolveLineDirection({ id: 1750, code: '6L01-10', sptransId: 33939 }, 1).subscribe(next);
+    service
+      .resolveLineDirection({ id: 1750, code: '6L01-10', sptransId: 33939 }, 1)
+      .subscribe(next);
     http.expectOne(`${environment.apiUrl}/lines/1750/stops?direction=1`).flush({
       data: {
-        status: 'legacy_unordered', official: false, ordered: false,
+        status: 'legacy_unordered',
+        official: false,
+        ordered: false,
         line: { id: 1750, code: '6L01-10', direction: 1, resolved_line_id: 1749, sptrans_id: 1171 },
         stops: [],
       },
@@ -98,12 +139,21 @@ describe('Linhas e paradas pelo contrato HTTP existente', () => {
     { line: { sptrans_id: 831 } },
   ])('rejeita a contraparte indisponível ou incompatível %o', (entry) => {
     const received = vi.fn();
-    service.resolveLineDirection({ id: 17, code: '1016-10', sptransId: 831 }, 2).subscribe(received);
+    service
+      .resolveLineDirection({ id: 17, code: '1016-10', sptransId: 831 }, 2)
+      .subscribe(received);
     http.expectOne(`${environment.apiUrl}/lines/17/stops?direction=2`).flush({
       data: {
         status: 'legacy_unordered',
         ...entry,
-        line: { id: 17, code: '1016-10', direction: 2, resolved_line_id: 208, sptrans_id: 33599, ...entry.line },
+        line: {
+          id: 17,
+          code: '1016-10',
+          direction: 2,
+          resolved_line_id: 208,
+          sptrans_id: 33599,
+          ...entry.line,
+        },
         stops: [],
       },
     });
@@ -112,7 +162,9 @@ describe('Linhas e paradas pelo contrato HTTP existente', () => {
 
   it('rejeita um ID resolvido malformado', () => {
     const error = vi.fn();
-    service.resolveLineDirection({ id: 17, code: '1016-10', sptransId: 831 }, 2).subscribe({ error });
+    service
+      .resolveLineDirection({ id: 17, code: '1016-10', sptransId: 831 }, 2)
+      .subscribe({ error });
     http.expectOne(`${environment.apiUrl}/lines/17/stops?direction=2`).flush({
       data: {
         status: 'legacy_unordered',

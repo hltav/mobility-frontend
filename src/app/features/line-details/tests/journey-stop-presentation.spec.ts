@@ -1,4 +1,4 @@
-import { displayStopDistance, displayStopName } from './journey-stop-presentation';
+import { displayStopDistance, displayStopName } from '../journey-stop-presentation';
 
 describe('Stop display formatting', () => {
   it.each([
